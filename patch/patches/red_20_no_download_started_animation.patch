@@ -1,0 +1,15 @@
+diff --git chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h
+index 0ffc300767d..828e1351ca3 100644
+--- chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h
++++ chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h
+@@ -281,7 +281,9 @@ class DownloadToolbarUIController
+ 
+   // Overrides whether we are allowed to show the download started animation,
+   // may be false in tests.
+-  bool show_download_started_animation_ = true;
++  // Sol: off. The host draws its own download feedback (top-bar progress ring
++  // and Library > Downloads); Chrome's animation flies to a hidden toolbar.
++  bool show_download_started_animation_ = false;
+ 
+   // Tracks the task to automatically close the partial view after some amount
+   // of time open, to minimize disruption to the user.
