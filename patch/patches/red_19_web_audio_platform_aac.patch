@@ -1,0 +1,376 @@
+diff --git content/renderer/media/audio_decoder.cc content/renderer/media/audio_decoder.cc
+index d7ca1c31115..83696827bbf 100644
+--- content/renderer/media/audio_decoder.cc
++++ content/renderer/media/audio_decoder.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <stdint.h>
+ 
++#include <utility>
+ #include <vector>
+ 
+ #include "base/containers/span_writer.h"
+@@ -21,8 +22,28 @@
+ #include "media/filters/audio_file_reader.h"
+ #include "media/filters/in_memory_url_protocol.h"
+ #include "media/media_buildflags.h"
++#include "media/mojo/buildflags.h"
++#include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
+ #include "third_party/blink/public/platform/web_audio_bus.h"
+ 
++#if BUILDFLAG(RED_PLATFORM_CODECS) && BUILDFLAG(ENABLE_MOJO_AUDIO_DECODER)
++#include <optional>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/synchronization/lock.h"
++#include "base/synchronization/waitable_event.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
++#include "media/base/audio_buffer.h"
++#include "media/base/audio_decoder.h"
++#include "media/base/decoder_buffer.h"
++#include "media/base/media_util.h"
++#include "media/mojo/clients/mojo_audio_decoder.h"
++#include "media/mojo/mojom/interface_factory.mojom.h"
++#include "mojo/public/cpp/bindings/remote.h"
++#endif
++
+ using media::AudioBus;
+ using media::AudioFileReader;
+ using media::InMemoryUrlProtocol;
+@@ -31,14 +52,210 @@ using blink::WebAudioBus;
+ 
+ namespace content {
+ 
++#if BUILDFLAG(RED_PLATFORM_CODECS) && BUILDFLAG(ENABLE_MOJO_AUDIO_DECODER)
++namespace {
++
++// Red: with RED_PLATFORM_CODECS the bundled FFmpeg has no AAC decoder.
++// decodeAudioData() decodes AAC with the GPU-process Media Foundation decoder
++// that <audio> and WebCodecs use. AudioFileReader needs a synchronous decoder,
++// so this runs a MojoAudioDecoder on its own sequence and waits for each call.
++// It runs on Web Audio's background decode thread, never the main thread.
++constexpr base::TimeDelta kPlatformDecoderTimeout = base::Seconds(10);
++
++class BlockingMojoAudioDecoder final : public media::AudioDecoder {
++ public:
++  explicit BlockingMojoAudioDecoder(
++      blink::ThreadSafeBrowserInterfaceBrokerProxy& broker)
++      : runner_(base::ThreadPool::CreateSequencedTaskRunner({})),
++        state_(base::MakeRefCounted<State>()) {
++    mojo::PendingRemote<media::mojom::InterfaceFactory> factory;
++    broker.GetInterface(factory.InitWithNewPipeAndPassReceiver());
++    runner_->PostTask(FROM_HERE, base::BindOnce(&State::Bind, state_, runner_,
++                                                std::move(factory)));
++  }
++
++  BlockingMojoAudioDecoder(const BlockingMojoAudioDecoder&) = delete;
++  BlockingMojoAudioDecoder& operator=(const BlockingMojoAudioDecoder&) = delete;
++
++  ~BlockingMojoAudioDecoder() override {
++    // The Mojo decoder lives on `runner_`; late callbacks only touch `state_`.
++    runner_->PostTask(FROM_HERE, base::BindOnce(&State::Close, state_));
++  }
++
++  media::AudioDecoderType GetDecoderType() const override {
++    return media::AudioDecoderType::kMojo;
++  }
++  bool IsPlatformDecoder() const override { return true; }
++
++  void Initialize(const media::AudioDecoderConfig& config,
++                  media::CdmContext* cdm_context,
++                  InitCB init_cb,
++                  const OutputCB& output_cb,
++                  const media::WaitingCB& waiting_cb) override {
++    output_cb_ = output_cb;
++    std::move(init_cb).Run(Run(base::BindOnce(&State::Initialize, state_, config)));
++  }
++
++  void Decode(scoped_refptr<media::DecoderBuffer> buffer,
++              DecodeCB decode_cb) override {
++    auto status = Run(base::BindOnce(&State::Decode, state_, std::move(buffer)));
++    // Outputs arrive on the same associated pipe as the decode reply, so an
++    // end-of-stream reply follows every output of the stream.
++    for (auto& output : state_->TakeOutputs()) {
++      output_cb_.Run(std::move(output));
++    }
++    std::move(decode_cb).Run(std::move(status));
++  }
++
++  void Reset(base::OnceClosure closure) override {
++    Run(base::BindOnce(&State::Reset, state_));
++    state_->TakeOutputs();
++    std::move(closure).Run();
++  }
++
++ private:
++  using StatusCB = base::OnceCallback<void(media::DecoderStatus)>;
++
++  // Owned by the decode thread and by tasks on `runner_`. Only `outputs_` is
++  // read from both; everything else is used on `runner_`.
++  class State : public base::RefCountedThreadSafe<State> {
++   public:
++    void Bind(scoped_refptr<base::SequencedTaskRunner> runner,
++              mojo::PendingRemote<media::mojom::InterfaceFactory> factory) {
++      // The factory owns the decoder it creates: keep it connected.
++      factory_.Bind(std::move(factory));
++      mojo::PendingRemote<media::mojom::AudioDecoder> remote;
++      factory_->CreateAudioDecoder(remote.InitWithNewPipeAndPassReceiver());
++      decoder_ = std::make_unique<media::MojoAudioDecoder>(
++          std::move(runner), &media_log_, std::move(remote));
++    }
++    void Initialize(media::AudioDecoderConfig config, StatusCB done) {
++      if (!decoder_) {
++        std::move(done).Run(media::DecoderStatus::Codes::kFailed);
++        return;
++      }
++      decoder_->Initialize(
++          config, nullptr, std::move(done),
++          base::BindRepeating(&State::Output, base::Unretained(this)),
++          base::DoNothing());
++    }
++    void Decode(scoped_refptr<media::DecoderBuffer> buffer, StatusCB done) {
++      if (!decoder_) {
++        std::move(done).Run(media::DecoderStatus::Codes::kFailed);
++        return;
++      }
++      decoder_->Decode(std::move(buffer), std::move(done));
++    }
++    void Reset(StatusCB done) {
++      if (!decoder_) {
++        std::move(done).Run(media::DecoderStatus::Codes::kOk);
++        return;
++      }
++      decoder_->Reset(base::BindOnce(
++          [](StatusCB done) {
++            std::move(done).Run(media::DecoderStatus::Codes::kOk);
++          },
++          std::move(done)));
++    }
++    void Close() {
++      decoder_.reset();
++      factory_.reset();
++    }
++    std::vector<scoped_refptr<media::AudioBuffer>> TakeOutputs() {
++      base::AutoLock lock(lock_);
++      return std::exchange(outputs_, {});
++    }
++
++   private:
++    friend class base::RefCountedThreadSafe<State>;
++    ~State() = default;
++
++    // `decoder_` owns this callback, and Close() drops it on `runner_`.
++    void Output(scoped_refptr<media::AudioBuffer> buffer) {
++      base::AutoLock lock(lock_);
++      outputs_.push_back(std::move(buffer));
++    }
++
++    media::NullMediaLog media_log_;
++    mojo::Remote<media::mojom::InterfaceFactory> factory_;
++    std::unique_ptr<media::MojoAudioDecoder> decoder_;
++    base::Lock lock_;
++    std::vector<scoped_refptr<media::AudioBuffer>> outputs_ GUARDED_BY(lock_);
++  };
++
++  class Waiter : public base::RefCountedThreadSafe<Waiter> {
++   public:
++    void Done(media::DecoderStatus status) {
++      {
++        base::AutoLock lock(lock_);
++        status_ = std::move(status);
++      }
++      event_.Signal();
++    }
++    std::optional<media::DecoderStatus> Wait() {
++      // Web Audio posts this decode with MayBlock and WithBaseSyncPrimitives.
++      if (!event_.TimedWait(kPlatformDecoderTimeout)) {
++        return std::nullopt;
++      }
++      base::AutoLock lock(lock_);
++      return std::move(status_);
++    }
++
++   private:
++    friend class base::RefCountedThreadSafe<Waiter>;
++    ~Waiter() = default;
++
++    base::Lock lock_;
++    std::optional<media::DecoderStatus> status_ GUARDED_BY(lock_);
++    base::WaitableEvent event_;
++  };
++
++  // Runs `call` on `runner_` and waits for its status. After a timeout the
++  // decoder is not used again, and the file decode fails or ends early.
++  media::DecoderStatus Run(base::OnceCallback<void(StatusCB)> call) {
++    if (timed_out_) {
++      return media::DecoderStatus::Codes::kFailed;
++    }
++    auto waiter = base::MakeRefCounted<Waiter>();
++    runner_->PostTask(FROM_HERE,
++                      base::BindOnce(std::move(call),
++                                     base::BindOnce(&Waiter::Done, waiter)));
++    auto status = waiter->Wait();
++    if (!status) {
++      timed_out_ = true;
++      return media::DecoderStatus::Codes::kFailed;
++    }
++    return *std::move(status);
++  }
++
++  const scoped_refptr<base::SequencedTaskRunner> runner_;
++  const scoped_refptr<State> state_;
++  OutputCB output_cb_;
++  bool timed_out_ = false;
++};
++
++}  // namespace
++#endif  // BUILDFLAG(RED_PLATFORM_CODECS) && BUILDFLAG(ENABLE_MOJO_AUDIO_DECODER)
++
+ // Decode in-memory audio file data.
+ std::unique_ptr<blink::WebAudioBus> DecodeAudioFileData(
+-    base::span<const char> data) {
++    base::span<const char> data,
++    blink::ThreadSafeBrowserInterfaceBrokerProxy* broker) {
+ #if BUILDFLAG(ENABLE_FFMPEG)
+   const base::TimeTicks start_time = base::TimeTicks::Now();
+ 
+   InMemoryUrlProtocol url_protocol(base::as_byte_span(data), false);
+   auto reader = std::make_unique<AudioFileReader>(&url_protocol);
++#if BUILDFLAG(RED_PLATFORM_CODECS) && BUILDFLAG(ENABLE_MOJO_AUDIO_DECODER)
++  if (broker) {
++    reader->SetPlatformAacDecoderFactory(base::BindOnce(
++        [](scoped_refptr<blink::ThreadSafeBrowserInterfaceBrokerProxy> broker)
++            -> std::unique_ptr<media::AudioDecoder> {
++          return std::make_unique<BlockingMojoAudioDecoder>(*broker);
++        },
++        base::WrapRefCounted(broker)));
++  }
++#endif
+   bool open_success = reader->Open();
+   base::UmaHistogramBoolean("Media.ContentAudioDecoder.CreateReaderSuccess",
+                             open_success);
+diff --git content/renderer/media/audio_decoder.h content/renderer/media/audio_decoder.h
+index 4336e2ecd0b..8dd6932a870 100644
+--- content/renderer/media/audio_decoder.h
++++ content/renderer/media/audio_decoder.h
+@@ -10,15 +10,21 @@
+ #include "base/containers/span.h"
+ #include "content/common/content_export.h"
+ 
+-namespace blink { class WebAudioBus; }
++namespace blink {
++class ThreadSafeBrowserInterfaceBrokerProxy;
++class WebAudioBus;
++}  // namespace blink
+ 
+ namespace content {
+ 
+ // Decodes encoded audio information passed in `data`. Returned a populated
+ // audio bus if decoding was successful, otherwise nullptr.
++// Red: `broker` (optional) reaches the GPU-process audio decoder for codecs
++// the bundled FFmpeg lacks (AAC with RED_PLATFORM_CODECS).
+ CONTENT_EXPORT
+ std::unique_ptr<blink::WebAudioBus> DecodeAudioFileData(
+-    base::span<const char> data);
++    base::span<const char> data,
++    blink::ThreadSafeBrowserInterfaceBrokerProxy* broker = nullptr);
+ 
+ }  // namespace content
+ 
+diff --git media/filters/audio_file_reader.cc media/filters/audio_file_reader.cc
+index 417eca75528..1360ea94934 100644
+--- media/filters/audio_file_reader.cc
++++ media/filters/audio_file_reader.cc
+@@ -90,6 +90,13 @@ bool AudioFileReader::OpenDecoder() {
+         nullptr, OpusAudioDecoder::ExecutionMode::kSynchronous);
+   }
+ 
++#if BUILDFLAG(RED_PLATFORM_CODECS)
++  if (!decoder_ && config.codec() == AudioCodec::kAAC &&
++      platform_aac_decoder_factory_) {
++    decoder_ = std::move(platform_aac_decoder_factory_).Run();
++  }
++#endif
++
+   // By default, use the FFmpegAudioDecoder.
+   if (!decoder_) {
+     decoder_ = std::make_unique<FFmpegAudioDecoder>(
+diff --git media/filters/audio_file_reader.h media/filters/audio_file_reader.h
+index 99e6f506cfb..50dbf3bc8de 100644
+--- media/filters/audio_file_reader.h
++++ media/filters/audio_file_reader.h
+@@ -9,12 +9,14 @@
+ #include <memory>
+ #include <vector>
+ 
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "media/base/media_export.h"
+ #include "media/base/media_util.h"
+ #include "media/ffmpeg/ffmpeg_deleters.h"
+ #include "media/filters/ffmpeg_audio_decoder.h"
+ #include "media/filters/ffmpeg_glue.h"
++#include "media/media_buildflags.h"
+ 
+ struct AVCodecContext;
+ struct AVPacket;
+@@ -49,6 +51,17 @@ class MEDIA_EXPORT AudioFileReader {
+   bool Open();
+   void Close();
+ 
++#if BUILDFLAG(RED_PLATFORM_CODECS)
++  // Red: the bundled FFmpeg has no AAC decoder in this mode. Before Open(),
++  // the embedder may supply a decoder for AAC. It must run its callbacks
++  // before each Initialize() and Decode() call returns.
++  using PlatformAacDecoderFactory =
++      base::OnceCallback<std::unique_ptr<AudioDecoder>()>;
++  void SetPlatformAacDecoderFactory(PlatformAacDecoderFactory factory) {
++    platform_aac_decoder_factory_ = std::move(factory);
++  }
++#endif
++
+   // After a call to Open(), attempts to decode up to `packets_to_read` amount
+   // of packets, updating `decoded_audio_packets` with each decoded packet in
+   // order.  The caller must convert these packets into one complete set of
+@@ -109,6 +122,9 @@ class MEDIA_EXPORT AudioFileReader {
+   // Destruct `glue_` after `codec_context_`.
+   std::unique_ptr<FFmpegGlue> glue_;
+   std::unique_ptr<AudioDecoder> decoder_;
++#if BUILDFLAG(RED_PLATFORM_CODECS)
++  PlatformAacDecoderFactory platform_aac_decoder_factory_;
++#endif
+   std::unique_ptr<AVCodecContext, ScopedPtrAVFreeContext> codec_context_;
+ 
+   raw_ptr<FFmpegURLProtocol, DanglingUntriaged> protocol_;
+diff --git third_party/blink/renderer/modules/webaudio/base_audio_context.cc third_party/blink/renderer/modules/webaudio/base_audio_context.cc
+index 7897de41543..749412eaf8c 100644
+--- third_party/blink/renderer/modules/webaudio/base_audio_context.cc
++++ third_party/blink/renderer/modules/webaudio/base_audio_context.cc
+@@ -429,8 +429,12 @@ ScriptPromise<AudioBuffer> BaseAudioContext::decodeAudioData(
+     // on the main thread.  Must not modify any of the parameters except
+     // `audio_data_contents`.  They are used to associate this decoding instance
+     // with the caller to process the decoding appropriately when finished.
++    // Red: a platform AAC decoder (content/renderer/media/audio_decoder.cc)
++    // waits on the GPU process from this background task.
+     worker_pool::PostTask(
+         FROM_HERE,
++        {base::MayBlock(), base::WithBaseSyncPrimitives(),
++         base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+         CrossThreadBindOnce(
+             &DecodeOnBackgroundThread, std::move(audio_data_contents),
+             sampleRate(), MakeCrossThreadHandle(success_callback),
+diff --git content/renderer/renderer_blink_platform_impl.cc content/renderer/renderer_blink_platform_impl.cc
+--- content/renderer/renderer_blink_platform_impl.cc
++++ content/renderer/renderer_blink_platform_impl.cc
+@@ -546,7 +546,8 @@
+ std::unique_ptr<blink::WebAudioBus>
+ RendererBlinkPlatformImpl::DecodeAudioFileData(
+     base::span<const char> audio_file_data) {
+-  return content::DecodeAudioFileData(audio_file_data);
++  return content::DecodeAudioFileData(audio_file_data,
++                                      GetBrowserInterfaceBroker());
+ }
+ 
+ //------------------------------------------------------------------------------
