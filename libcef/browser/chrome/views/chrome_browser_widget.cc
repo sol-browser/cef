@@ -18,12 +18,6 @@
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 
-#if BUILDFLAG(IS_WIN)
-#include <windows.h>
-
-#include "ui/views/win/hwnd_util.h"
-#endif
-
 #if BUILDFLAG(IS_MAC)
 #include "cef/libcef/browser/views/native_widget_mac.h"
 #include "cef/libcef/browser/views/view_util.h"
@@ -203,26 +197,6 @@ void ChromeBrowserWidget::Activate() {
       }
     }
   }
-
-#if BUILDFLAG(IS_WIN)
-  // Red: a page hosted in a client window (external parent) only moves to the
-  // top of its siblings. Chromium's default also calls SetForegroundWindow on
-  // the page's child window: when another app is in front, Windows refuses it
-  // and flashes the client's taskbar button instead (a background page calling
-  // window.focus()). The client decides activation itself and detects this
-  // request by the z-order change, which is kept.
-  if (browser_view() && browser_view()->browser()) {
-    if (auto browser_host = ChromeBrowserHostImpl::GetBrowserForBrowser(
-            browser_view()->browser())) {
-      if (browser_host->platform_delegate()->HasExternalParent()) {
-        if (HWND hwnd = views::HWNDForWidget(this)) {
-          ::SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
-          return;
-        }
-      }
-    }
-  }
-#endif
 
   // Proceed with default handling.
   BrowserWidget::Activate();
