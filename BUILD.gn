@@ -1246,6 +1246,14 @@ if (is_mac) {
   }
 }
 
+declare_args() {
+  # Red: link libcef at Chrome's ThinLTO level (/opt:lldlto=2, 4 backend jobs).
+  # `sol_libcef_lto_max=false` links at CEF's default level 0 for a quick test
+  # link of the release engine. Only libcef's link flags differ, so switching
+  # back relinks libcef without recompiling anything. Ship only `true`.
+  sol_libcef_lto_max = true
+}
+
 # Red: libcef's ThinLTO backends at thinlto_optimize_max ran out of memory on a
 # 32 GB PC with Chromium's /opt:lldltojobs=all (one per thread). Applied after
 # //build/config/compiler, so this later value wins.
@@ -1998,11 +2006,13 @@ if (is_mac) {
     # links at /opt:lldlto=0, leaving Blink's cross-file inlining and PGO
     # decisions undone (DOM/style/layout ~20% slower than chrome.dll, which
     # chrome/BUILD.gn moves to thinlto_optimize_max the same way).
-    configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
-    configs += [
-      "//build/config/compiler:thinlto_optimize_max",
-      ":libcef_lto_jobs_config",
-    ]
+    if (sol_libcef_lto_max) {
+      configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
+      configs += [
+        "//build/config/compiler:thinlto_optimize_max",
+        ":libcef_lto_jobs_config",
+      ]
+    }
 
     sources = libcef_sources_common
 
