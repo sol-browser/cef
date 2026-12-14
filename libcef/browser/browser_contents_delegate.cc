@@ -20,6 +20,8 @@
 #include "content/public/browser/media_session.h"
 #include "services/media_session/public/cpp/media_image.h"
 #include "services/media_session/public/cpp/media_metadata.h"
+#include "base/time/time.h"
+#include "services/media_session/public/cpp/media_position.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -139,7 +141,10 @@ class CefBrowserContentsDelegate::MediaSessionWatch
     Report();
   }
   void MediaSessionPositionChanged(
-      const std::optional<media_session::MediaPosition>& position) override {}
+      const std::optional<media_session::MediaPosition>& position) override {
+    position_ = position;
+    Report();
+  }
 
  private:
   void Report() {
@@ -161,6 +166,7 @@ class CefBrowserContentsDelegate::MediaSessionWatch
         case media_session::mojom::MediaSessionAction::kSeekForward: name = "seekforward"; break;
         case media_session::mojom::MediaSessionAction::kSkipAd: name = "skipad"; break;
         case media_session::mojom::MediaSessionAction::kStop: name = "stop"; break;
+        case media_session::mojom::MediaSessionAction::kSeekTo: name = "seekto"; break;
         default: break;
       }
       if (name) {
@@ -168,6 +174,21 @@ class CefBrowserContentsDelegate::MediaSessionWatch
       }
     }
     info->SetList("actions", list);
+    if (position_) {
+      // GetPosition() extrapolates from the last update with the rate, so
+      // "time" is now.
+      auto position = CefDictionaryValue::Create();
+      const base::TimeDelta duration = position_->duration();
+      position->SetDouble("duration", duration.is_inf()
+                                          ? -1.0
+                                          : duration.InSecondsF());
+      position->SetDouble("position", position_->GetPosition().InSecondsF());
+      position->SetDouble("rate", position_->playback_rate());
+      position->SetBool("ended", position_->end_of_media());
+      position->SetDouble("time",
+                          base::Time::Now().InMillisecondsFSinceUnixEpoch());
+      info->SetDictionary("position", position);
+    }
     owner_->ReportMediaSession(info);
   }
 
@@ -176,6 +197,7 @@ class CefBrowserContentsDelegate::MediaSessionWatch
   media_session::MediaMetadata metadata_;
   std::vector<media_session::mojom::MediaSessionAction> actions_;
   std::string artwork_;
+  std::optional<media_session::MediaPosition> position_;
   bool playing_ = false;
 };
 

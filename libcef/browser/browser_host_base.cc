@@ -4,6 +4,7 @@
 
 #include "cef/libcef/browser/browser_host_base.h"
 
+#include <cmath>
 #include <tuple>
 
 #include "base/logging.h"
@@ -1792,6 +1793,23 @@ bool CefBrowserHostBase::MediaSessionAction(const CefString& action) {
     return true;
   }
   return false;
+}
+
+bool CefBrowserHostBase::MediaSessionSeekTo(double seconds) {
+  if (!std::isfinite(seconds) || seconds < 0) {
+    return false;
+  }
+  CEF_POST_TASK(CEF_UIT, base::BindOnce(
+                             [](CefRefPtr<CefBrowserHostBase> self,
+                                base::TimeDelta time) {
+                               if (auto web_contents = self->GetWebContents()) {
+                                 content::MediaSession::Get(web_contents)
+                                     ->SeekTo(time);
+                               }
+                             },
+                             CefRefPtr<CefBrowserHostBase>(this),
+                             base::Seconds(seconds)));
+  return true;
 }
 
 void CefBrowserHostBase::LoadURLFromInitiator(const CefString& url,

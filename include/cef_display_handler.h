@@ -219,8 +219,14 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
   /// see it). |info| has "title", "artist", "album" (strings), "artwork" (the
   /// largest artwork image URL, or empty), "playing" (bool) and "actions" (a
   /// list of the action names the page handles; see
-  /// CefBrowserHost::MediaSessionAction). Called with an empty |info| when the
-  /// session ends.
+  /// CefBrowserHost::MediaSessionAction, plus "seekto"; see
+  /// CefBrowserHost::MediaSessionSeekTo). When the session knows a position
+  /// (the page's setPositionState, or the single playing element's), |info|
+  /// also has "position": a dictionary with "duration" and "position" in
+  /// seconds (double; "duration" is -1 for live media), "rate" (double),
+  /// "ended" (bool) and "time" (double, milliseconds since the Unix epoch when
+  /// "position" was taken; extrapolate with "rate"). Called with an empty
+  /// |info| when the session ends.
   ///
   /*--cef(added=experimental)--*/
   virtual void OnMediaSessionChanged(CefRefPtr<CefBrowser> browser,

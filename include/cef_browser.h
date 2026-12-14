@@ -1093,6 +1093,15 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
   virtual bool MediaSessionAction(const CefString& action) = 0;
 
   ///
+  /// Seeks the page's media to |seconds| from the start as Chrome's media
+  /// controls do: the page's "seekto" Media Session handler runs when it
+  /// registered one, otherwise the playing element seeks. Returns false for a
+  /// negative or non-finite time.
+  ///
+  /*--cef(added=experimental)--*/
+  virtual bool MediaSessionSeekTo(double seconds) = 0;
+
+  ///
   /// Scales the page's content about its center (|scale| 0.5 to 1) and dims
   /// it with a black veil (|dim| 0 to 1, the veil's opacity) inside the
   /// browser's own window, animated by the compositor over |duration_ms| (0
