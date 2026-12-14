@@ -1,5 +1,5 @@
 diff --git chrome/browser/ui/views/overlay/video_overlay_window_views.cc chrome/browser/ui/views/overlay/video_overlay_window_views.cc
-index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53ee2a6d90 100644
+index b402f16f5c694bf54ce554f832ef556878603376..914102b94aa4cb3da75b85a553137c5f2d72a8bd 100644
 --- chrome/browser/ui/views/overlay/video_overlay_window_views.cc
 +++ chrome/browser/ui/views/overlay/video_overlay_window_views.cc
 @@ -4,7 +4,9 @@
@@ -30,7 +30,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
  #include "chrome/browser/ui/views/picture_in_picture/picture_in_picture_tucker.h"
  #include "chrome/grit/generated_resources.h"
  #include "components/global_media_controls/public/format_duration.h"
-@@ -115,6 +121,8 @@ constexpr gfx::Size kOverlayViewPadding(64, 46);
+@@ -117,6 +123,8 @@ constexpr gfx::Size kOverlayViewPadding(64, 46);
  
  // Size for action buttons.
  constexpr gfx::Size kActionButtonSize(28, 28);
@@ -39,7 +39,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
  
  // The amount of time the seek buttons next to the play button seek.
  constexpr base::TimeDelta kSeekTime = base::Seconds(10);
-@@ -205,6 +213,49 @@ class GradientBackground : public views::Background {
+@@ -215,6 +223,49 @@ class GradientBackground : public views::Background {
    const SkColor4f bottom_color_;
  };
  
@@ -89,7 +89,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
  }  // namespace
  
  // OverlayWindow implementation of FrameView.
-@@ -1026,6 +1077,8 @@ bool VideoOverlayWindowViews::ControlsHitTestContainsPoint(
+@@ -1054,6 +1105,8 @@ bool VideoOverlayWindowViews::ControlsHitTestContainsPoint(
        GetToggleCameraButtonBounds().Contains(point) ||
        GetHangUpButtonBounds().Contains(point) ||
        GetToggleMuteButtonBounds().Contains(point) ||
@@ -98,7 +98,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
        GetProgressViewBounds().Contains(point) ||
        GetLiveCaptionButtonBounds().Contains(point) ||
        GetLiveCaptionDialogBounds().Contains(point)) {
-@@ -1279,6 +1332,19 @@ void VideoOverlayWindowViews::SetUpViews() {
+@@ -1307,6 +1360,19 @@ void VideoOverlayWindowViews::SetUpViews() {
          base::Unretained(this)));
      toggle_mute_button->SetSize(kActionButtonSize);
    }
@@ -118,7 +118,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
  
  #if BUILDFLAG(IS_CHROMEOS)
    auto resize_handle_view =
-@@ -1397,6 +1463,10 @@ void VideoOverlayWindowViews::SetUpViews() {
+@@ -1432,6 +1498,10 @@ void VideoOverlayWindowViews::SetUpViews() {
      toggle_mute_button_ = playback_controls_container_view_->AddChildView(
          std::move(toggle_mute_button));
    }
@@ -129,7 +129,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
  
  #if BUILDFLAG(IS_CHROMEOS)
    resize_handle_view_ =
-@@ -1687,6 +1757,11 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
+@@ -1741,6 +1811,11 @@ void VideoOverlayWindowViews::OnUpdateControlsBounds() {
      toggle_mute_button_->SetPosition(
          {live_caption_button_bounds.x() - kActionButtonSize.width() - 4,
           live_caption_button_bounds.y()});
@@ -141,7 +141,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
    }
  
    live_caption_dialog_->SetPosition(
-@@ -1786,6 +1861,12 @@ void VideoOverlayWindowViews::ShowInactive() {
+@@ -1840,6 +1915,12 @@ void VideoOverlayWindowViews::ShowInactive() {
    if (toggle_mute_button_) {
      toggle_mute_button_->SetMutedState(controller_->GetMuteStatus());
    }
@@ -154,7 +154,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
  
    // If this is not the first time the window is shown, this will be a no-op.
    has_been_shown_ = true;
-@@ -1908,6 +1989,33 @@ void VideoOverlayWindowViews::SetCameraState(bool turned_on) {
+@@ -1964,6 +2045,33 @@ void VideoOverlayWindowViews::SetCameraState(bool turned_on) {
    toggle_camera_button_->SetCameraState(turned_on);
  }
  
@@ -189,7 +189,7 @@ index 0afdeb691c3eebf4f9acf92214e4d9ed25ae6314..c68f71eb1025152a6e6f7f830f2d3f53
    if (toggle_mute_button_) {
      toggle_mute_button_->SetMutedState(muted);
 diff --git chrome/browser/ui/views/overlay/video_overlay_window_views.h chrome/browser/ui/views/overlay/video_overlay_window_views.h
-index 222a5167b5e719403268e672372acd809a043263..894e73922d69e521b182f193181a3e6bce30a8b5 100644
+index b3c0a61f6016f7f06de1755a311abd8b7a6fd11e..01804f571d51fe8c4fe30fba5253babac5b1698f 100644
 --- chrome/browser/ui/views/overlay/video_overlay_window_views.h
 +++ chrome/browser/ui/views/overlay/video_overlay_window_views.h
 @@ -20,6 +20,7 @@
@@ -200,7 +200,7 @@ index 222a5167b5e719403268e672372acd809a043263..894e73922d69e521b182f193181a3e6b
  #include "ui/views/view_observer.h"
  #include "ui/views/widget/widget.h"
  
-@@ -60,8 +61,17 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+@@ -63,8 +64,17 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
                                  public display::DisplayObserver,
                                  public views::ViewObserver,
                                  public PictureInPictureWindow,
@@ -219,7 +219,7 @@ index 222a5167b5e719403268e672372acd809a043263..894e73922d69e521b182f193181a3e6b
    using GetOverlayViewCb =
        base::RepeatingCallback<std::unique_ptr<AutoPipSettingOverlayView>()>;
  
-@@ -98,6 +108,7 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+@@ -101,6 +111,7 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
    void SetMicrophoneMuted(bool muted) override;
    void SetCameraState(bool turned_on) override;
    void SetMediaMuted(bool muted) override;
@@ -227,7 +227,7 @@ index 222a5167b5e719403268e672372acd809a043263..894e73922d69e521b182f193181a3e6b
    void SetToggleMicrophoneButtonVisibility(bool is_visible) override;
    void SetToggleCameraButtonVisibility(bool is_visible) override;
    void SetHangUpButtonVisibility(bool is_visible) override;
-@@ -495,6 +506,7 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
+@@ -507,6 +518,7 @@ class VideoOverlayWindowViews : public content::VideoOverlayWindow,
    raw_ptr<ToggleCameraButton> toggle_camera_button_ = nullptr;
    raw_ptr<HangUpButton> hang_up_button_ = nullptr;
    raw_ptr<ToggleMuteButton> toggle_mute_button_ = nullptr;
@@ -236,10 +236,10 @@ index 222a5167b5e719403268e672372acd809a043263..894e73922d69e521b182f193181a3e6b
    raw_ptr<views::Label> timestamp_ = nullptr;
    raw_ptr<views::Label> live_status_ = nullptr;
 diff --git content/browser/media/media_web_contents_observer.cc content/browser/media/media_web_contents_observer.cc
-index e45e369bd5c65fbc13ba16a51cfe7881c71f8ceb..6045c6fa8ab14934140d495bbcab1de6c0b786af 100644
+index b4916c2e139f77a882452f0ccc478d6276356ef2..184e9e9ba66d79e728be8fab7d074cf58b73faba 100644
 --- content/browser/media/media_web_contents_observer.cc
 +++ content/browser/media/media_web_contents_observer.cc
-@@ -18,6 +18,7 @@
+@@ -19,6 +19,7 @@
  #include "content/browser/media/audible_metrics.h"
  #include "content/browser/media/media_devices_util.h"
  #include "content/browser/media/media_web_contents_observer.h"
@@ -247,7 +247,7 @@ index e45e369bd5c65fbc13ba16a51cfe7881c71f8ceb..6045c6fa8ab14934140d495bbcab1de6
  #include "content/browser/renderer_host/media/media_stream_manager.h"
  #include "content/browser/renderer_host/media/preferred_audio_output_device_manager.h"
  #include "content/browser/renderer_host/render_frame_host_impl.h"
-@@ -379,6 +380,15 @@ bool MediaWebContentsObserver::IsPlayerActive(
+@@ -385,6 +386,15 @@ bool MediaWebContentsObserver::IsPlayerActive(
    return false;
  }
  
@@ -263,7 +263,7 @@ index e45e369bd5c65fbc13ba16a51cfe7881c71f8ceb..6045c6fa8ab14934140d495bbcab1de6
  // MediaWebContentsObserver::MediaPlayerHostImpl
  
  MediaWebContentsObserver::MediaPlayerHostImpl::MediaPlayerHostImpl(
-@@ -429,6 +439,18 @@ void MediaWebContentsObserver::MediaPlayerObserverHostImpl::
+@@ -435,6 +445,18 @@ void MediaWebContentsObserver::MediaPlayerObserverHostImpl::
        base::Unretained(media_web_contents_observer_), media_player_id_));
  }
  
@@ -283,10 +283,10 @@ index e45e369bd5c65fbc13ba16a51cfe7881c71f8ceb..6045c6fa8ab14934140d495bbcab1de6
      OnMutedStatusChanged(bool muted) {
    media_web_contents_observer_->web_contents_impl()->MediaMutedStatusChanged(
 diff --git content/browser/media/media_web_contents_observer.h content/browser/media/media_web_contents_observer.h
-index e6395d6e82b9cbb3f4067a81a6a3726be819e449..9b46f5eac74524b0ad516fed66c3a9883fb093c2 100644
+index afe02d1fd20e703addf6d2504be8c71c398f8002..92e9b144560fd531acb3bf0ccedad47f027c6931 100644
 --- content/browser/media/media_web_contents_observer.h
 +++ content/browser/media/media_web_contents_observer.h
-@@ -155,6 +155,10 @@ class CONTENT_EXPORT MediaWebContentsObserver
+@@ -158,6 +158,10 @@ class CONTENT_EXPORT MediaWebContentsObserver
    // Returns whether or not the given player id is active.
    bool IsPlayerActive(const MediaPlayerId& player_id) const;
  
@@ -297,7 +297,7 @@ index e6395d6e82b9cbb3f4067a81a6a3726be819e449..9b46f5eac74524b0ad516fed66c3a988
    bool has_audio_wake_lock_for_testing() const {
      return has_audio_wake_lock_for_testing_;
    }
-@@ -241,6 +245,7 @@ class CONTENT_EXPORT MediaWebContentsObserver
+@@ -244,6 +248,7 @@ class CONTENT_EXPORT MediaWebContentsObserver
      void OnMediaPlaying() override;
      void OnMediaPaused(bool stream_ended) override;
      void OnMutedStatusChanged(bool muted) override;
@@ -305,7 +305,7 @@ index e6395d6e82b9cbb3f4067a81a6a3726be819e449..9b46f5eac74524b0ad516fed66c3a988
      void OnMediaMetadataChanged(
          bool has_audio,
          bool has_video,
-@@ -261,6 +266,9 @@ class CONTENT_EXPORT MediaWebContentsObserver
+@@ -264,6 +269,9 @@ class CONTENT_EXPORT MediaWebContentsObserver
      void NotifyAudioStreamMonitorIfNeeded();
      void OnVideoFrameAvailabilityChanged(bool available) override;
  
@@ -315,7 +315,7 @@ index e6395d6e82b9cbb3f4067a81a6a3726be819e449..9b46f5eac74524b0ad516fed66c3a988
     private:
      PlayerInfo* GetPlayerInfo();
  
-@@ -278,6 +286,9 @@ class CONTENT_EXPORT MediaWebContentsObserver
+@@ -281,6 +289,9 @@ class CONTENT_EXPORT MediaWebContentsObserver
  
      // Helps monitor audio stream when not using AudioService.
      bool uses_audio_service_ = true;
@@ -326,7 +326,7 @@ index e6395d6e82b9cbb3f4067a81a6a3726be819e449..9b46f5eac74524b0ad516fed66c3a988
          audio_client_registration_;
  
 diff --git content/browser/media/media_web_contents_observer_unittest.cc content/browser/media/media_web_contents_observer_unittest.cc
-index 52376541f89665237671781cf4e4b68309ee3a43..44845727c6720d6aa4dda49a707ed1305cc64ba2 100644
+index 18a735e31a0ae471f5ed7c4a575c509f4da9bc3c..9d261bd267d1af9dea0f111569bb8f463d8b29d2 100644
 --- content/browser/media/media_web_contents_observer_unittest.cc
 +++ content/browser/media/media_web_contents_observer_unittest.cc
 @@ -36,6 +36,7 @@ class TestMediaPlayer final : public media::mojom::MediaPlayer {
@@ -338,10 +338,10 @@ index 52376541f89665237671781cf4e4b68309ee3a43..44845727c6720d6aa4dda49a707ed130
    void SetPersistentState(bool persistent) override {}
    void SetPowerExperimentState(bool enabled) override {}
 diff --git content/browser/media/session/media_session_controller_unittest.cc content/browser/media/session/media_session_controller_unittest.cc
-index efa0ef179b5fa7d3ac1455d3fb65b47954e18f7b..d77c6eee89749eae9978a66e5937b37588c16343 100644
+index 4fa25e23361eeb219a59e16a77caccab305fbd00..2e769e2f70902822e7c7fa5e6033405e64bfe27c 100644
 --- content/browser/media/session/media_session_controller_unittest.cc
 +++ content/browser/media/session/media_session_controller_unittest.cc
-@@ -146,6 +146,7 @@ class TestMediaPlayer : public media::mojom::MediaPlayer {
+@@ -148,6 +148,7 @@ class TestMediaPlayer : public media::mojom::MediaPlayer {
        const std::optional<gfx::Size>& min_size) override {}
  
    void RequestMute(bool mute) override {}
@@ -350,10 +350,10 @@ index efa0ef179b5fa7d3ac1455d3fb65b47954e18f7b..d77c6eee89749eae9978a66e5937b375
    void SetVolumeMultiplier(double multiplier) override {
      received_volume_multiplier_ = multiplier;
 diff --git content/browser/picture_in_picture/picture_in_picture_service_impl_unittest.cc content/browser/picture_in_picture/picture_in_picture_service_impl_unittest.cc
-index 1a008f2a1d678e648c73177ef020148a8ddeef7b..8144c38c8604087e0cf70cb0a5b7e08d7d1d1587 100644
+index a5f74164d850e9104f117080ef12f033bbaf894a..1cb732f97c0933adb8adb3fed14239450caca922 100644
 --- content/browser/picture_in_picture/picture_in_picture_service_impl_unittest.cc
 +++ content/browser/picture_in_picture/picture_in_picture_service_impl_unittest.cc
-@@ -184,6 +184,7 @@ class PictureInPictureMediaPlayerReceiver : public media::mojom::MediaPlayer {
+@@ -193,6 +193,7 @@ class PictureInPictureMediaPlayerReceiver : public media::mojom::MediaPlayer {
    void RequestEnterPictureInPicture(
        const std::optional<gfx::Size>& min_size) override {}
    void RequestMute(bool mute) override {}
@@ -362,7 +362,7 @@ index 1a008f2a1d678e648c73177ef020148a8ddeef7b..8144c38c8604087e0cf70cb0a5b7e08d
    void SetPersistentState(bool persistent) override {}
    void SetPowerExperimentState(bool enabled) override {}
 diff --git content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc
-index 60cf783dc7d4d2a35732935b0283fd2bfc71d119..279e3402d1f8a75cbf18bae7836f2c3483ee0ee5 100644
+index 13650fa21bf10580911234b69a946b77064c69c1..98cae136b418104480df2947c41941a84ff45978 100644
 --- content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc
 +++ content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc
 @@ -4,6 +4,7 @@
@@ -373,7 +373,7 @@ index 60cf783dc7d4d2a35732935b0283fd2bfc71d119..279e3402d1f8a75cbf18bae7836f2c34
  #include <set>
  #include <utility>
  
-@@ -472,6 +473,34 @@ void VideoPictureInPictureWindowControllerImpl::RequestMute(bool mute) {
+@@ -528,6 +529,34 @@ void VideoPictureInPictureWindowControllerImpl::RequestMute(bool mute) {
    active_session_->GetMediaPlayerRemote()->RequestMute(mute);
  }
  
@@ -409,7 +409,7 @@ index 60cf783dc7d4d2a35732935b0283fd2bfc71d119..279e3402d1f8a75cbf18bae7836f2c34
    return MediaSessionImpl::Get(web_contents())->GetMuteStatus();
  }
 diff --git content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h
-index d6fcb466e674e8239a59124780d749aa20e3d78c..1f031834f22077042ca5d2d20093d3f3bc98a137 100644
+index 48e8523c2b3e4c740a4817fe511e64626301ec1e..50cbbbf0ffddc08dd887ee76ccc84a9bb325b04d 100644
 --- content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h
 +++ content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h
 @@ -5,6 +5,7 @@
@@ -501,10 +501,10 @@ index 8dcfa93038d2abd4a6f930b99e8c25ebbca07c75..0639d4d60d1a8e4b2c035d2240be3ad9
    // with the kind of tracks the media player has, and the type of content.
    OnMediaMetadataChanged(
 diff --git third_party/blink/renderer/core/html/media/html_media_element.cc third_party/blink/renderer/core/html/media/html_media_element.cc
-index 89585ca9641125689285cc431c57451292344ca6..b8075880a59433ef1898e5eedb9e94c22dabe681 100644
+index 504c6b84767b24f6d661e4ac72493a0fbc06211d..3fec3a5e1f71bd14aed28a6b01d2fae9cf4b87a8 100644
 --- third_party/blink/renderer/core/html/media/html_media_element.cc
 +++ third_party/blink/renderer/core/html/media/html_media_element.cc
-@@ -1783,6 +1783,10 @@ void HTMLMediaElement::StartPlayerLoad() {
+@@ -1835,6 +1835,10 @@ void HTMLMediaElement::StartPlayerLoad() {
    GetMediaPlayerHostRemote().OnMediaPlayerAdded(
        std::move(media_player_remote), AddMediaPlayerObserverAndPassReceiver(),
        web_media_player_->GetPlayerId());
@@ -515,7 +515,7 @@ index 89585ca9641125689285cc431c57451292344ca6..b8075880a59433ef1898e5eedb9e94c2
  
    if (GetLayoutObject())
      GetLayoutObject()->SetShouldDoFullPaintInvalidation();
-@@ -3404,6 +3408,11 @@ void HTMLMediaElement::setVolume(double vol, ExceptionState& exception_state) {
+@@ -3516,6 +3520,11 @@ void HTMLMediaElement::setVolume(double vol, ExceptionState& exception_state) {
  
    ScheduleNamedEvent(event_type_names::kVolumechange);
  
@@ -527,7 +527,7 @@ index 89585ca9641125689285cc431c57451292344ca6..b8075880a59433ef1898e5eedb9e94c2
    // If it setting volume to audible and AutoplayPolicy doesn't want the
    // playback to continue, pause the playback.
    if (EffectiveMediaVolume() && !autoplay_policy_->RequestAutoplayUnmute())
-@@ -5382,6 +5391,12 @@ void HTMLMediaElement::RequestMute(bool mute) {
+@@ -5599,6 +5608,12 @@ void HTMLMediaElement::RequestMute(bool mute) {
    setMuted(mute);
  }
  
@@ -538,13 +538,13 @@ index 89585ca9641125689285cc431c57451292344ca6..b8075880a59433ef1898e5eedb9e94c2
 +}
 +
  void HTMLMediaElement::SetVolumeMultiplier(double multiplier) {
-   if (web_media_player_)
-     web_media_player_->SetVolumeMultiplier(multiplier);
+   volume_multiplier_ = multiplier;
+   UpdateVolumeMultiplier();
 diff --git third_party/blink/renderer/core/html/media/html_media_element.h third_party/blink/renderer/core/html/media/html_media_element.h
-index 7483ba1945a65e2e98a74d8c3d0154631a6075d0..e1601dfb14f7883dfc76d3cb4514d10199083388 100644
+index 84db308d61c13b2a4566fec5aa7db9a5f93fa2cc..eff47eda02ed6eaeba502678e5964dbc00c232b0 100644
 --- third_party/blink/renderer/core/html/media/html_media_element.h
 +++ third_party/blink/renderer/core/html/media/html_media_element.h
-@@ -673,6 +673,7 @@ class CORE_EXPORT HTMLMediaElement
+@@ -686,6 +686,7 @@ class CORE_EXPORT HTMLMediaElement
    void RequestEnterPictureInPicture(
        const std::optional<gfx::Size>& min_size) override {}
    void RequestMute(bool mute) override;
@@ -553,10 +553,10 @@ index 7483ba1945a65e2e98a74d8c3d0154631a6075d0..e1601dfb14f7883dfc76d3cb4514d101
    void SetPersistentState(bool persistent) override {}
    void SetPowerExperimentState(bool enabled) override;
 diff --git third_party/blink/renderer/core/html/media/html_media_element_test.cc third_party/blink/renderer/core/html/media/html_media_element_test.cc
-index a131365aacc9863426c786650ef62d5e260a2dab..61f9cd8da76408323e04de568df582d778bcedd8 100644
+index 8a4c4c3804060669664d6118c658b04b47e27cff..dbc66249d81e881d996986b3d141e32926529484 100644
 --- third_party/blink/renderer/core/html/media/html_media_element_test.cc
 +++ third_party/blink/renderer/core/html/media/html_media_element_test.cc
-@@ -260,6 +260,8 @@ class TestMediaPlayerObserver final
+@@ -301,6 +301,8 @@ class TestMediaPlayerObserver final
      run_loop_->Quit();
    }
  
@@ -566,10 +566,10 @@ index a131365aacc9863426c786650ef62d5e260a2dab..61f9cd8da76408323e04de568df582d7
      received_muted_status_type_ = muted;
      run_loop_->Quit();
 diff --git third_party/blink/renderer/modules/webaudio/audio_context.h third_party/blink/renderer/modules/webaudio/audio_context.h
-index a69708e0be6abfda8acc53c831ee95634a06b01e..66c2523fc9d6d9b2e68e6b9238e426dd14d7c666 100644
+index f186eafff0733ac2c85651cc8b39e130256ef50a..b22817cdb3f1bc60f0a8f59eaf9b83671e379feb 100644
 --- third_party/blink/renderer/modules/webaudio/audio_context.h
 +++ third_party/blink/renderer/modules/webaudio/audio_context.h
-@@ -192,6 +192,7 @@ class MODULES_EXPORT AudioContext final
+@@ -190,6 +190,7 @@ class MODULES_EXPORT AudioContext final
    void RequestEnterPictureInPicture(
        const std::optional<gfx::Size>& min_size) override {}
    void RequestMute(bool mute) override {}

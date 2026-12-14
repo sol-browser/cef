@@ -1,18 +1,18 @@
 diff --git chrome/browser/ui/views/extensions/extension_install_dialog_view.cc chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
-index 83ce5b59c1e6b0f11e4c54e2cb6b39835d5989e8..f55d3b21e0cecd5a33053c2c51f6fa4a98a28924 100644
+index fd9b154754779b44049c088b7d1f8ad47858fec1..69bfb554647fbdcf4c82c7578d60377e5b4e80dc 100644
 --- chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
 +++ chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
-@@ -26,6 +26,7 @@
+@@ -29,6 +29,7 @@
  #include "chrome/browser/ui/views/extensions/extension_permissions_view.h"
  #include "chrome/grit/generated_resources.h"
  #include "chrome/grit/theme_resources.h"
 +#include "cef/libcef/features/features.h"
  #include "components/constrained_window/constrained_window_views.h"
+ #include "components/web_modal/web_contents_modal_dialog_host.h"
  #include "content/public/browser/browser_thread.h"
- #include "content/public/browser/page_navigator.h"
-@@ -60,6 +61,10 @@
- #include "ui/views/widget/widget_delegate.h"
+@@ -74,6 +75,10 @@
  #include "ui/views/window/dialog_delegate.h"
+ #include "ui/views/window/non_client_view.h"
  
 +#if BUILDFLAG(ENABLE_CEF)
 +#include "cef/libcef/browser/chrome/browser_delegate.h"
@@ -21,7 +21,7 @@ index 83ce5b59c1e6b0f11e4c54e2cb6b39835d5989e8..f55d3b21e0cecd5a33053c2c51f6fa4a
  using content::OpenURLParams;
  using content::Referrer;
  using extensions::InstallPromptData;
-@@ -101,6 +106,15 @@ void ShowExtensionInstallDialogImpl(
+@@ -152,6 +157,15 @@ void ShowExtensionInstallDialogImpl(
      BrowserWebContentsDelegate::From(browser)->ActivateContents(web_contents);
    }
  

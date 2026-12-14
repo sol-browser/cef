@@ -1,18 +1,8 @@
---- media/media_options.gni
-+++ media/media_options.gni
-@@ -31,6 +31,9 @@
-   # based decoding, demuxing, and sometimes optimized FFTs. If disabled,
-   # implementors must provide their own demuxers and decoders.
-   media_use_ffmpeg = true
-+
-+  # Red Windows experiment: OS AAC and hardware-only H.264.
-+  red_platform_codecs = false
- 
-   # Enable usage of Symphonia within the media library. Used experimentally
-   # for software decoding.
+diff --git media/BUILD.gn media/BUILD.gn
+index 95771518c04d240f309047f6dc9d58658d78af4d..37aa515d4fa6fdf11ff6c70b710942f61e1a78e2 100644
 --- media/BUILD.gn
 +++ media/BUILD.gn
-@@ -68,6 +68,7 @@
+@@ -70,6 +70,7 @@ buildflag_header("media_buildflags") {
      "USE_CHROMEOS_PROTECTED_MEDIA=$use_chromeos_protected_media",
      "USE_CRAS=$use_cras",
      "USE_PROPRIETARY_CODECS=$proprietary_codecs",
@@ -20,7 +10,7 @@
      "ENABLE_GPU_CHANNEL_MEDIA_CAPTURE=$enable_gpu_channel_media_capture",
      "USE_OPENSLES=$media_use_opensles",
    ]
-@@ -89,9 +90,14 @@
+@@ -91,10 +92,15 @@ buildflag_header("media_buildflags") {
  
  if (proprietary_codecs && media_use_ffmpeg) {
    assert(
@@ -28,38 +18,20 @@
 +      ffmpeg_branding != "Chromium" || red_platform_codecs,
        "proprietary codecs and ffmpeg_branding set to Chromium are incompatible")
  }
-+
+ 
 +assert(!red_platform_codecs ||
 +       (is_win && target_cpu == "x64" && proprietary_codecs &&
 +        ffmpeg_branding == "Chromium"),
 +       "Red platform codecs require Windows x64 and Chromium FFmpeg")
- 
++
  # Common configuration for targets in the media directory; these must not be
  # exported since things like USE_NEON have different meanings elsewhere in the
---- media/filters/win/media_foundation_audio_decoder.cc
-+++ media/filters/win/media_foundation_audio_decoder.cc
-@@ -3,6 +3,7 @@
- // found in the LICENSE file.
- 
- #include "media/filters/win/media_foundation_audio_decoder.h"
-+#include "media/media_buildflags.h"
- 
- #include <mfapi.h>
- #include <mferror.h>
-@@ -101,6 +102,10 @@
- #endif
- #if BUILDFLAG(USE_PROPRIETARY_CODECS)
-     case AudioCodec::kAAC:
-+      // Ordinary AAC uses the existing RAW AAC + ASC path.
-+      if (BUILDFLAG(RED_PLATFORM_CODECS) && config.profile() != AudioCodecProfile::kXHE_AAC) {
-+        return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
-+      }
-       if (config.profile() == AudioCodecProfile::kXHE_AAC &&
-           base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
-         return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
+ # code base.
+diff --git media/ffmpeg/ffmpeg_common.cc media/ffmpeg/ffmpeg_common.cc
+index e178a079ab740a7bccf9eb5d6ae73c94c7250fca..09660176ca0397fd0b8fb86b3ebe08947cadbda8 100644
 --- media/ffmpeg/ffmpeg_common.cc
 +++ media/ffmpeg/ffmpeg_common.cc
-@@ -378,6 +378,13 @@
+@@ -399,6 +399,13 @@ bool AVCodecContextToAudioDecoderConfig(const AVCodecContext* codec_context,
    SampleFormat sample_format = AVSampleFormatToSampleFormat(
        codec_context->sample_fmt, codec_context->codec_id);
  
@@ -73,19 +45,31 @@
    ChannelLayout channel_layout =
        ChannelLayoutToChromeChannelLayout(codec_context->ch_layout);
  
-@@ -482,8 +489,10 @@
+diff --git media/filters/win/media_foundation_audio_decoder.cc media/filters/win/media_foundation_audio_decoder.cc
+index ed9529f3d65901a2d8d060ed23cad9cccc983cf2..ee87883436a83890bb9715acc8b251dba2c20deb 100644
+--- media/filters/win/media_foundation_audio_decoder.cc
++++ media/filters/win/media_foundation_audio_decoder.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
  
-   // Verify that AudioConfig.bytes_per_channel was calculated correctly for
-   // codecs that have |sample_fmt| set by FFmpeg.
--  DCHECK_EQ(av_get_bytes_per_sample(codec_context->sample_fmt),
--            config->bytes_per_channel());
-+  if (codec != AudioCodec::kAAC || codec_context->sample_fmt != AV_SAMPLE_FMT_NONE) {
-+    DCHECK_EQ(av_get_bytes_per_sample(codec_context->sample_fmt),
-+              config->bytes_per_channel());
-+  }
-   return true;
- }
+ #include "media/filters/win/media_foundation_audio_decoder.h"
++#include "media/media_buildflags.h"
  
+ #include <mfapi.h>
+ #include <mferror.h>
+@@ -100,6 +101,10 @@ std::optional<MFT_REGISTER_TYPE_INFO> GetTypeInfo(
+ #endif
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)
+     case AudioCodec::kAAC:
++      // Ordinary AAC uses the existing RAW AAC + ASC path.
++      if (BUILDFLAG(RED_PLATFORM_CODECS) && config.profile() != AudioCodecProfile::kXHE_AAC) {
++        return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
++      }
+       if (config.profile() == AudioCodecProfile::kXHE_AAC &&
+           base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
+         return MFT_REGISTER_TYPE_INFO{MFMediaType_Audio, MFAudioFormat_AAC};
+diff --git media/formats/mp4/mp4_stream_parser.cc media/formats/mp4/mp4_stream_parser.cc
+index 7904055a87d67a4b01678866b3776db0f9425af9..44580aa579b99b838cfdbfedadb68bd2223a421e 100644
 --- media/formats/mp4/mp4_stream_parser.cc
 +++ media/formats/mp4/mp4_stream_parser.cc
 @@ -3,6 +3,7 @@
@@ -96,7 +80,7 @@
  
  #include <stddef.h>
  
-@@ -86,9 +87,15 @@
+@@ -86,9 +87,15 @@ base::HeapArray<uint8_t> PrepareAACBuffer(
  
    // Append an ADTS header to every audio sample if possible.
    size_t adts_header_size = 0;
@@ -113,6 +97,22 @@
      output_buffer = base::HeapArray<uint8_t>::CopiedFrom(frame_buf);
    }
  
+diff --git media/media_options.gni media/media_options.gni
+index 48367c25103bd8137f91d8689eeed056b177b7d2..b7c29bd3783d3f20ea9115e5c8a95788a601c068 100644
+--- media/media_options.gni
++++ media/media_options.gni
+@@ -32,6 +32,9 @@ declare_args() {
+   # implementors must provide their own demuxers and decoders.
+   media_use_ffmpeg = true
+ 
++  # Red Windows experiment: OS AAC and hardware-only H.264.
++  red_platform_codecs = false
++
+   # Enable usage of Symphonia within the media library. Used experimentally
+   # for software decoding.
+   # TODO(crbug.com/40074653): enable on Android, Fuchsia when stabilized.
+diff --git media/mojo/services/gpu_mojo_media_client_win.cc media/mojo/services/gpu_mojo_media_client_win.cc
+index 9716800e4975555346b772fbc0780714aa043751..6f8fd5c852569c5347b68455e841dff336c6fce8 100644
 --- media/mojo/services/gpu_mojo_media_client_win.cc
 +++ media/mojo/services/gpu_mojo_media_client_win.cc
 @@ -3,6 +3,7 @@
@@ -123,7 +123,7 @@
  
  #include <d3d11.h>
  #include <d3d12.h>
-@@ -101,6 +102,10 @@
+@@ -101,6 +102,10 @@ class GpuMojoMediaClientWin final : public GpuMojoMediaClient {
      }
  #endif  // BUILDFLAG (ENABLE_PLATFORM_AC3_EAC3_AUDIO)
  
