@@ -130,10 +130,12 @@ diff --git services/audio/stream_factory.cc services/audio/stream_factory.cc
  #include <utility>
  
  #include "base/feature_list.h"
-@@ -231,6 +232,77 @@
-   muter->AddReceiver(std::move(receiver));
- }
+@@ -62,6 +63,57 @@
+ constexpr base::TimeDelta kReatimeThreadPeriod = base::Milliseconds(10);
+ }  // namespace
  
++// Sol: defined before the constructor and destructor, which need the
++// complete type for |group_volumes_|.
 +class StreamFactory::GroupVolume final
 +    : public LoopbackGroupObserver::Listener {
 + public:
@@ -183,6 +185,13 @@ diff --git services/audio/stream_factory.cc services/audio/stream_factory.cc
 +  double volume_;
 +};
 +
+ StreamFactory::StreamFactory(
+     media::AudioManager* audio_manager,
+     media::AecdumpRecordingManager* aecdump_recording_manager,
+@@ -231,6 +283,28 @@
+   muter->AddReceiver(std::move(receiver));
+ }
+ 
 +void StreamFactory::SetGroupVolume(const base::UnguessableToken& group_id,
 +                                   double volume) {
 +  DCHECK_CALLED_ON_VALID_SEQUENCE(owning_sequence_);
