@@ -283,6 +283,8 @@ class CefBrowserHostBase : public CefBrowserHost,
                             const CefString& initiator_url) override;
   bool MediaSessionAction(const CefString& action) override;
   bool MediaSessionSeekTo(double seconds) override;
+  void SetAudioVolume(double volume) override;
+  double GetAudioVolume() override;
   CefRefPtr<CefBinaryValue> GetNavigationState() override;
   bool RestoreNavigationState(CefRefPtr<CefBinaryValue> state) override;
   void SetContentTransform(double scale,

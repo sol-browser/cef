@@ -29,6 +29,7 @@
 #include "components/spellcheck/common/spellcheck_features.h"
 #include "components/zoom/page_zoom.h"
 #include "components/zoom/zoom_controller.h"
+#include "content/browser/media/forwarding_audio_stream_factory.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/download_manager.h"
@@ -961,6 +962,37 @@ void CefBrowserHostBase::SetAudioMuted(bool mute) {
   if (auto web_contents = GetWebContents()) {
     web_contents->SetAudioMuted(mute);
   }
+}
+
+void CefBrowserHostBase::SetAudioVolume(double volume) {
+  if (!std::isfinite(volume)) {
+    return;
+  }
+  if (!CEF_CURRENTLY_ON_UIT()) {
+    CEF_POST_TASK(CEF_UIT, base::BindOnce(&CefBrowserHostBase::SetAudioVolume,
+                                          this, volume));
+    return;
+  }
+  if (auto web_contents = GetWebContents()) {
+    if (auto* factory = content::ForwardingAudioStreamFactory::ForFrame(
+            web_contents->GetPrimaryMainFrame())) {
+      factory->SetVolume(volume);
+    }
+  }
+}
+
+double CefBrowserHostBase::GetAudioVolume() {
+  if (!CEF_CURRENTLY_ON_UIT()) {
+    DCHECK(false) << "called on invalid thread";
+    return 1.0;
+  }
+  if (auto web_contents = GetWebContents()) {
+    if (auto* factory = content::ForwardingAudioStreamFactory::ForFrame(
+            web_contents->GetPrimaryMainFrame())) {
+      return factory->GetVolume();
+    }
+  }
+  return 1.0;
 }
 
 bool CefBrowserHostBase::IsAudioMuted() {

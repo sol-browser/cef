@@ -1102,6 +1102,22 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
   virtual bool MediaSessionSeekTo(double seconds) = 0;
 
   ///
+  /// Sets the volume of all audio this browser plays locally, from 0 (silent)
+  /// to 2 (twice as loud; the output device clips). 1 is normal. Independent
+  /// of SetAudioMuted(): unmuting restores this volume. Audio delivered to
+  /// captures of the browser is not scaled. The volume survives navigation.
+  ///
+  /*--cef(added=experimental)--*/
+  virtual void SetAudioVolume(double volume) = 0;
+
+  ///
+  /// Returns the volume set with SetAudioVolume(), 1 by default. This method
+  /// can only be called on the UI thread.
+  ///
+  /*--cef(added=experimental)--*/
+  virtual double GetAudioVolume() = 0;
+
+  ///
   /// Scales the page's content about its center (|scale| 0.5 to 1) and dims
   /// it with a black veil (|dim| 0 to 1, the veil's opacity) inside the
   /// browser's own window, animated by the compositor over |duration_ms| (0

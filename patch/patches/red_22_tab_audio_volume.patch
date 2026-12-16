@@ -1,0 +1,331 @@
+diff --git media/mojo/mojom/audio_stream_factory.mojom media/mojo/mojom/audio_stream_factory.mojom
+--- media/mojo/mojom/audio_stream_factory.mojom
++++ media/mojo/mojom/audio_stream_factory.mojom
+@@ -99,6 +99,11 @@
+   BindMuter(pending_associated_receiver<LocalMuter> receiver,
+             mojo_base.mojom.UnguessableToken group_id);
+ 
++  // Sol: scales local playout of every current and future output stream in
++  // |group_id| by |volume| (0.0 to 2.0; 1.0 restores normal playout). Like
++  // muting, it leaves the audio that loopback snoopers receive unchanged.
++  SetGroupVolume(mojo_base.mojom.UnguessableToken group_id, double volume);
++
+   // Creates an AudioInputStream that provides the result of looping-back and
+   // mixing-together all current and future AudioOutputStreams tagged with the
+   // given |group_id|. The loopback re-mixes audio, if necessary, so that the
+diff --git services/audio/muteable.h services/audio/muteable.h
+--- services/audio/muteable.h
++++ services/audio/muteable.h
+@@ -15,6 +15,10 @@
+   virtual void StartMuting() = 0;
+   virtual void StopMuting() = 0;
+ 
++  // Sol: scales the outbound (local) signal by |volume| (1.0: unchanged).
++  // Snoopers keep receiving the original signal, as with muting.
++  virtual void SetGroupVolume(double volume) {}
++
+  protected:
+   virtual ~Muteable() = default;
+ };
+diff --git services/audio/output_controller.h services/audio/output_controller.h
+--- services/audio/output_controller.h
++++ services/audio/output_controller.h
+@@ -7,6 +7,7 @@
+ 
+ #include <stdint.h>
+ 
++#include <atomic>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -187,6 +188,7 @@
+   void StopSnooping(Snooper* snooper) override;
+   void StartMuting() override;
+   void StopMuting() override;
++  void SetGroupVolume(double volume) override;
+ 
+   // Accessor for AudioPowerMonitor::ReadCurrentPowerAndClip().  See comments in
+   // audio_power_monitor.h for usage.  This may be called on any thread.
+@@ -355,6 +357,10 @@
+   // The current volume of the audio stream.
+   double volume_;
+ 
++  // Sol: the volume of this stream's group (the tab), applied to local
++  // playout in OnMoreData() after snoopers got the original data.
++  std::atomic<float> group_volume_{1.0f};
++
+   State state_;
+ 
+   // SyncReader is used only in low latency mode for synchronous reading.
+diff --git services/audio/output_controller.cc services/audio/output_controller.cc
+--- services/audio/output_controller.cc
++++ services/audio/output_controller.cc
+@@ -542,6 +542,12 @@
+         snooper->OnData(*dest, reference_time, volume_);
+       }
+     }
++    // Sol: the tab's volume, for local playout only (snoopers above got the
++    // original data). A factor above 1 boosts; the device clips.
++    const float group_volume = group_volume_.load(std::memory_order_relaxed);
++    if (group_volume != 1.0f) {
++      dest->Scale(group_volume);
++    }
+   }
+ 
+   const int frames =
+@@ -664,6 +670,11 @@
+   }
+ }
+ 
++void OutputController::SetGroupVolume(double volume) {
++  group_volume_.store(static_cast<float>(std::clamp(volume, 0.0, 2.0)),
++                      std::memory_order_relaxed);
++}
++
+ void OutputController::StopMuting() {
+   DCHECK(task_runner_->BelongsToCurrentThread());
+   SendLogMessage(
+diff --git services/audio/stream_factory.h services/audio/stream_factory.h
+--- services/audio/stream_factory.h
++++ services/audio/stream_factory.h
+@@ -110,6 +110,8 @@
+   void BindMuter(
+       mojo::PendingAssociatedReceiver<media::mojom::LocalMuter> receiver,
+       const base::UnguessableToken& group_id) final;
++  void SetGroupVolume(const base::UnguessableToken& group_id,
++                      double volume) final;
+   void CreateLoopbackStream(
+       mojo::PendingReceiver<media::mojom::AudioInputStream> stream_receiver,
+       mojo::PendingRemote<media::mojom::AudioInputStreamClient> client,
+@@ -133,6 +135,9 @@
+   void DestroyInputStream(InputStream* stream);
+   void DestroyOutputStream(OutputStream* stream);
+   void DestroyMuter(base::WeakPtr<LocalMuter> muter);
++
++  // Sol: applies a group's volume to its current and future members.
++  class GroupVolume;
+   void DestroyLoopbackStream(LoopbackStream* stream);
+   void CreateOutputStreamInternal(
+       mojo::PendingReceiver<media::mojom::AudioOutputStream> receiver,
+@@ -168,6 +173,8 @@
+ #endif
+   LoopbackCoordinator coordinator_;
+   std::vector<std::unique_ptr<LocalMuter>> muters_;
++  // Sol: groups whose volume is not 1.0.
++  std::vector<std::unique_ptr<GroupVolume>> group_volumes_;
+   std::optional<RealtimeAudioThread> loopback_worker_thread_;
+   std::vector<std::unique_ptr<LoopbackStream>> loopback_streams_;
+   InputStreamSet input_streams_;
+diff --git services/audio/stream_factory.cc services/audio/stream_factory.cc
+--- services/audio/stream_factory.cc
++++ services/audio/stream_factory.cc
+@@ -5,6 +5,7 @@
+ #include "services/audio/stream_factory.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <utility>
+ 
+ #include "base/feature_list.h"
+@@ -231,6 +232,77 @@
+   muter->AddReceiver(std::move(receiver));
+ }
+ 
++class StreamFactory::GroupVolume final
++    : public LoopbackGroupObserver::Listener {
++ public:
++  GroupVolume(LoopbackCoordinator* coordinator,
++              const base::UnguessableToken& group_id,
++              double volume)
++      : observer_(LoopbackGroupObserver::CreateMatchingGroupObserver(
++            coordinator,
++            group_id)),
++        group_id_(group_id),
++        volume_(volume) {
++    observer_->StartObserving(this);
++    Apply();
++  }
++  GroupVolume(const GroupVolume&) = delete;
++  GroupVolume& operator=(const GroupVolume&) = delete;
++  ~GroupVolume() final {
++    // Members that stay (the group's streams) play at full volume again.
++    observer_->ForEachSource(base::BindRepeating(
++        [](LoopbackSource* source) { source->SetGroupVolume(1.0); }));
++    observer_->StopObserving();
++  }
++
++  const base::UnguessableToken& group_id() const { return group_id_; }
++  void SetVolume(double volume) {
++    volume_ = volume;
++    Apply();
++  }
++
++  // LoopbackGroupObserver::Listener
++  void OnSourceAdded(LoopbackSource* source) final {
++    source->SetGroupVolume(volume_);
++  }
++  void OnSourceRemoved(LoopbackSource* source) final {}
++
++ private:
++  void Apply() {
++    observer_->ForEachSource(base::BindRepeating(
++        [](double volume, LoopbackSource* source) {
++          source->SetGroupVolume(volume);
++        },
++        volume_));
++  }
++
++  const std::unique_ptr<LoopbackGroupObserver> observer_;
++  const base::UnguessableToken group_id_;
++  double volume_;
++};
++
++void StreamFactory::SetGroupVolume(const base::UnguessableToken& group_id,
++                                   double volume) {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(owning_sequence_);
++  if (!std::isfinite(volume)) {
++    return;
++  }
++  volume = std::clamp(volume, 0.0, 2.0);
++  auto it = std::ranges::find(group_volumes_, group_id, &GroupVolume::group_id);
++  if (volume == 1.0) {
++    if (it != group_volumes_.end()) {
++      group_volumes_.erase(it);  // Restores full volume.
++    }
++    return;
++  }
++  if (it != group_volumes_.end()) {
++    (*it)->SetVolume(volume);
++  } else {
++    group_volumes_.push_back(
++        std::make_unique<GroupVolume>(&coordinator_, group_id, volume));
++  }
++}
++
+ void StreamFactory::CreateLoopbackStream(
+     mojo::PendingReceiver<media::mojom::AudioInputStream> receiver,
+     mojo::PendingRemote<media::mojom::AudioInputStreamClient> client,
+diff --git services/audio/public/cpp/fake_stream_factory.h services/audio/public/cpp/fake_stream_factory.h
+--- services/audio/public/cpp/fake_stream_factory.h
++++ services/audio/public/cpp/fake_stream_factory.h
+@@ -85,6 +85,8 @@
+   void BindMuter(
+       mojo::PendingAssociatedReceiver<media::mojom::LocalMuter> receiver,
+       const base::UnguessableToken& group_id) override {}
++  void SetGroupVolume(const base::UnguessableToken& group_id,
++                      double volume) override {}
+   void CreateLoopbackStream(
+       mojo::PendingReceiver<media::mojom::AudioInputStream> receiver,
+       mojo::PendingRemote<media::mojom::AudioInputStreamClient> client,
+diff --git content/browser/media/forwarding_audio_stream_factory.h content/browser/media/forwarding_audio_stream_factory.h
+--- content/browser/media/forwarding_audio_stream_factory.h
++++ content/browser/media/forwarding_audio_stream_factory.h
+@@ -115,6 +115,10 @@
+     // factory.
+     void SetMuted(bool muted);
+ 
++    // Sol: scales local playout of all output streams created through this
++    // factory (0.0 to 2.0; 1.0 is normal). Kept across factory reconnects.
++    void SetVolume(double volume);
++
+     // AudioStreamLoopback::Source implementation
+     void AddLoopbackSink(AudioStreamBroker::LoopbackSink* sink) final;
+     void RemoveLoopbackSink(AudioStreamBroker::LoopbackSink* sink) final;
+@@ -175,6 +179,9 @@
+     // Instantiated when |outputs_| should be muted, empty otherwise.
+     std::optional<AudioMutingSession> muter_;
+ 
++    // Sol: the group's volume, sent to the factory whenever it is bound.
++    double volume_ = 1.0;
++
+     InputStreamBrokerMap inputs_;
+     StreamBrokerSet outputs_;
+     base::flat_set<raw_ptr<AudioStreamBroker::LoopbackSink, DanglingUntriaged>>
+@@ -222,6 +229,11 @@
+   // Returns the current muting state.
+   bool IsMuted() const;
+ 
++  // Sol: the volume of all output streams created through this factory, 0.0
++  // to 2.0 (1.0 is normal; above it boosts). Independent of muting.
++  void SetVolume(double volume);
++  double GetVolume() const;
++
+   // WebContentsObserver implementation. We observe these events so that we can
+   // clean up streams belonging to a frame when that frame is destroyed.
+   void RenderFrameDeleted(RenderFrameHost* render_frame_host) final;
+@@ -238,6 +250,7 @@
+  private:
+   std::unique_ptr<Core> core_;
+   bool is_muted_ = false;
++  double volume_ = 1.0;  // Sol.
+ 
+   base::ScopedClosureRunner capture_handle_;
+ 
+diff --git content/browser/media/forwarding_audio_stream_factory.cc content/browser/media/forwarding_audio_stream_factory.cc
+--- content/browser/media/forwarding_audio_stream_factory.cc
++++ content/browser/media/forwarding_audio_stream_factory.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "content/browser/media/forwarding_audio_stream_factory.h"
+ 
++#include <algorithm>
++#include <cmath>
+ #include <utility>
+ 
+ #include "base/check_op.h"
+@@ -201,6 +203,15 @@
+   }
+ }
+ 
++void ForwardingAudioStreamFactory::Core::SetVolume(double volume) {
++  CHECK_CURRENTLY_ON(BrowserThread::IO, base::NotFatalUntil::M160);
++  volume_ = volume;
++  // Also when no factory is bound: the audio service keeps a group's volume
++  // until it is set back to 1.0, so it must hear the change.
++  GetFactory()->SetGroupVolume(group_id_, volume_);
++  ResetRemoteFactoryPtrIfIdle();
++}
++
+ void ForwardingAudioStreamFactory::Core::AddLoopbackSink(
+     AudioStreamBroker::LoopbackSink* sink) {
+   CHECK_CURRENTLY_ON(BrowserThread::IO, base::NotFatalUntil::M160);
+@@ -305,6 +316,28 @@
+   }
+ }
+ 
++void ForwardingAudioStreamFactory::SetVolume(double volume) {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
++  if (!std::isfinite(volume)) {
++    return;
++  }
++  volume = std::clamp(volume, 0.0, 2.0);
++  if (volume_ == volume) {
++    return;
++  }
++  volume_ = volume;
++  // Unretained is safe since the destruction of |core_| will be posted to the
++  // IO thread later.
++  GetIOThreadTaskRunner({})->PostTask(
++      FROM_HERE,
++      base::BindOnce(&Core::SetVolume, base::Unretained(core_.get()), volume));
++}
++
++double ForwardingAudioStreamFactory::GetVolume() const {
++  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
++  return volume_;
++}
++
+ bool ForwardingAudioStreamFactory::IsMuted() const {
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M160);
+   return is_muted_;
+@@ -442,6 +475,10 @@
+     if (muter_) {
+       muter_->Connect(remote_factory_.get());
+     }
++    // Sol: and the volume, before any stream of this group is created.
++    if (volume_ != 1.0) {
++      remote_factory_->SetGroupVolume(group_id_, volume_);
++    }
+   }
+ 
+   return remote_factory_.get();
