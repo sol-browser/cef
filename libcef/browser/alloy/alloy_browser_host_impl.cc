@@ -52,6 +52,7 @@
 #include "content/public/common/url_constants.h"
 #include "extensions/browser/view_type_utils.h"
 #include "extensions/common/constants.h"
+#include "extensions/common/mojom/view_type.mojom.h"
 #include "net/base/net_errors.h"
 #include "ui/events/base_event_utils.h"
 

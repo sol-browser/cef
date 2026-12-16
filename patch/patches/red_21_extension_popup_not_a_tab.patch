@@ -1,7 +1,7 @@
 diff --git chrome/browser/extensions/api/tabs/tabs_api.cc chrome/browser/extensions/api/tabs/tabs_api.cc
 --- chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ chrome/browser/extensions/api/tabs/tabs_api.cc
-@@ -64,6 +64,7 @@
+@@ -64,9 +64,11 @@
  #include "extensions/browser/extension_user_activation_service.h"
  #include "extensions/browser/extension_zoom_request_client.h"
  #include "extensions/browser/extensions_browser_client.h"
@@ -9,7 +9,11 @@ diff --git chrome/browser/extensions/api/tabs/tabs_api.cc chrome/browser/extensi
  #include "extensions/buildflags/buildflags.h"
  #include "extensions/common/extension.h"
  #include "extensions/common/extension_features.h"
-@@ -511,7 +512,10 @@
++#include "extensions/common/mojom/view_type.mojom.h"
+ #include "extensions/common/manifest_constants.h"
+ #include "extensions/common/manifest_handlers/incognito_info.h"
+ #include "extensions/common/mojom/api_permission_id.mojom-shared.h"
+@@ -511,7 +513,10 @@
    // a tab, return nothing (making the returned value undefined to the
    // extension), rather than an error.
    content::WebContents* caller_contents = GetSenderWebContents();
@@ -24,7 +28,7 @@ diff --git chrome/browser/extensions/api/tabs/tabs_api.cc chrome/browser/extensi
 diff --git chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc
 --- chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc
 +++ chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc
-@@ -19,6 +19,7 @@
+@@ -19,10 +19,12 @@
  #include "extensions/browser/api/messaging/native_message_host.h"
  #include "extensions/browser/api/messaging/native_message_port.h"
  #include "extensions/browser/pref_names.h"
@@ -32,7 +36,12 @@ diff --git chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc 
  #include "extensions/buildflags/buildflags.h"
  #include "extensions/common/api/messaging/port_id.h"
  #include "extensions/common/extension.h"
-@@ -83,7 +84,10 @@
+ #include "extensions/common/extension_id.h"
++#include "extensions/common/mojom/view_type.mojom.h"
+ #include "ui/gfx/native_ui_types.h"
+ #include "url/gurl.h"
+ 
+@@ -83,7 +85,10 @@
  std::optional<base::DictValue> ChromeMessagingDelegate::MaybeGetTabInfo(
      content::WebContents* web_contents) {
    // Add info about the opener's tab (if it was a tab).
