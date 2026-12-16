@@ -60,20 +60,23 @@ diff --git services/audio/output_controller.h services/audio/output_controller.h
 diff --git services/audio/output_controller.cc services/audio/output_controller.cc
 --- services/audio/output_controller.cc
 +++ services/audio/output_controller.cc
-@@ -542,6 +542,12 @@
-         snooper->OnData(*dest, reference_time, volume_);
-       }
+@@ -579,6 +579,15 @@
      }
-+    // Sol: the tab's volume, for local playout only (snoopers above got the
-+    // original data). A factor above 1 boosts; the device clips.
-+    const float group_volume = group_volume_.load(std::memory_order_relaxed);
-+    if (group_volume != 1.0f) {
-+      dest->Scale(group_volume);
-+    }
    }
  
-   const int frames =
-@@ -664,6 +670,11 @@
++  // Sol: the tab's volume, for local playout only, applied last: snoopers
++  // above got the original data, and the power level (the tab's audible
++  // state) is measured before it, as for a muted tab. A factor above 1
++  // boosts; the device clips.
++  const float group_volume = group_volume_.load(std::memory_order_relaxed);
++  if (group_volume != 1.0f && !dest->is_bitstream_format()) {
++    dest->Scale(group_volume);
++  }
++
+   return frames;
+ }
+ 
+@@ -664,6 +673,11 @@
    }
  }
  
