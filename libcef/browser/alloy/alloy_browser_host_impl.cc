@@ -50,6 +50,7 @@
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/url_constants.h"
+#include "extensions/browser/view_type_utils.h"
 #include "extensions/common/constants.h"
 #include "net/base/net_errors.h"
 #include "ui/events/base_event_utils.h"
@@ -126,6 +127,18 @@ CefRefPtr<AlloyBrowserHostImpl> AlloyBrowserHostImpl::Create(
   // This call may modify |create_params|.
   auto web_contents =
       platform_delegate->CreateWebContents(create_params, own_web_contents);
+
+  // Sol: a client that hosts an extension's action popup itself
+  // (extra_info "sol_extension_popup") gets Chrome's popup view type, so the
+  // extension sees a popup: chrome.extension.getViews({type: "popup"}),
+  // runtime.getContexts POPUP, tabs.getCurrent() undefined. Set before the
+  // tab features (which set kTabContents only when no type is set yet) and
+  // before the first navigation, which tells the renderer.
+  if (create_params.extra_info &&
+      create_params.extra_info->GetBool("sol_extension_popup")) {
+    extensions::SetViewType(web_contents,
+                            extensions::mojom::ViewType::kExtensionPopup);
+  }
 
   auto request_context_impl =
       static_cast<CefRequestContextImpl*>(create_params.request_context.get());

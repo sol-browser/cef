@@ -1,0 +1,46 @@
+diff --git chrome/browser/extensions/api/tabs/tabs_api.cc chrome/browser/extensions/api/tabs/tabs_api.cc
+--- chrome/browser/extensions/api/tabs/tabs_api.cc
++++ chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -64,6 +64,7 @@
+ #include "extensions/browser/extension_user_activation_service.h"
+ #include "extensions/browser/extension_zoom_request_client.h"
+ #include "extensions/browser/extensions_browser_client.h"
++#include "extensions/browser/view_type_utils.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_features.h"
+@@ -511,7 +512,10 @@
+   // a tab, return nothing (making the returned value undefined to the
+   // extension), rather than an error.
+   content::WebContents* caller_contents = GetSenderWebContents();
+-  if (caller_contents && ExtensionTabUtil::GetTabId(caller_contents) >= 0) {
++  // Sol: an action popup hosted by an embedder browser has a tab id, but it
++  // is a popup to the extension, as Chrome's own popups are.
++  if (caller_contents && ExtensionTabUtil::GetTabId(caller_contents) >= 0 &&
++      GetViewType(caller_contents) != mojom::ViewType::kExtensionPopup) {
+     return RespondNow(ArgumentList(tabs::Get::Results::Create(
+         CreateTabObjectHelper(caller_contents, extension(),
+                               source_context_type(), nullptr, -1))));
+diff --git chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc
+--- chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc
++++ chrome/browser/extensions/api/messaging/chrome_messaging_delegate.cc
+@@ -19,6 +19,7 @@
+ #include "extensions/browser/api/messaging/native_message_host.h"
+ #include "extensions/browser/api/messaging/native_message_port.h"
+ #include "extensions/browser/pref_names.h"
++#include "extensions/browser/view_type_utils.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/api/messaging/port_id.h"
+ #include "extensions/common/extension.h"
+@@ -83,7 +84,10 @@
+ std::optional<base::DictValue> ChromeMessagingDelegate::MaybeGetTabInfo(
+     content::WebContents* web_contents) {
+   // Add info about the opener's tab (if it was a tab).
+-  if (web_contents && ExtensionTabUtil::GetTabId(web_contents) >= 0) {
++  // Sol: an action popup hosted by an embedder browser is not a tab to the
++  // extension (no sender.tab), as Chrome's own popups are not.
++  if (web_contents && ExtensionTabUtil::GetTabId(web_contents) >= 0 &&
++      GetViewType(web_contents) != mojom::ViewType::kExtensionPopup) {
+     // Only the tab id is useful to platform apps for internal use. The
+     // unnecessary bits will be stripped out in
+     // MessagingBindings::DispatchOnConnect().
