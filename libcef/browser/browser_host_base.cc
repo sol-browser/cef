@@ -1815,10 +1815,23 @@ bool CefBrowserHostBase::MediaSessionAction(const CefString& action) {
     CEF_POST_TASK(CEF_UIT, base::BindOnce(
                                [](CefRefPtr<CefBrowserHostBase> self,
                                   MediaSessionAction value) {
-                                 if (auto web_contents =
-                                         self->GetWebContents()) {
-                                   content::MediaSession::Get(web_contents)
-                                       ->DidReceiveAction(value);
+                                 auto web_contents = self->GetWebContents();
+                                 if (!web_contents) {
+                                   return;
+                                 }
+                                 auto* session =
+                                     content::MediaSession::Get(web_contents);
+                                 // Play and pause run the page's handler if it
+                                 // has one, else act on its players.
+                                 using SuspendType =
+                                     content::MediaSession::SuspendType;
+                                 if (value == MediaSessionAction::kPlay) {
+                                   session->Resume(SuspendType::kUI);
+                                 } else if (value ==
+                                            MediaSessionAction::kPause) {
+                                   session->Suspend(SuspendType::kUI);
+                                 } else {
+                                   session->DidReceiveAction(value);
                                  }
                                },
                                CefRefPtr<CefBrowserHostBase>(this), value));
