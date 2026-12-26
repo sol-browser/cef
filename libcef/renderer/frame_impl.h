@@ -163,6 +163,11 @@ class CefFrameImpl
   void LoadRequest(cef::mojom::RequestParamsPtr params) override;
   void DidStopLoading() override;
   void MoveOrResizeStarted() override;
+  void SetPageColors(bool enabled,
+                     bool dark,
+                     uint32_t accent,
+                     double strength,
+                     double complementary_rotation) override;
 
   // blink_glue::CefExecutionContextLifecycleStateObserver methods:
   void ContextLifecycleStateChanged(

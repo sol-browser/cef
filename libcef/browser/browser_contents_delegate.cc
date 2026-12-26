@@ -4,6 +4,9 @@
 
 #include "cef/libcef/browser/browser_contents_delegate.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "base/memory/raw_ptr.h"
 #include "cef/libcef/browser/browser_event_util.h"
 #include "cef/libcef/browser/browser_host_base.h"
@@ -35,6 +38,7 @@
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
 #include "third_party/blink/public/mojom/input/focus_type.mojom.h"
+#include "third_party/blink/public/mojom/navigation/renderer_content_settings.mojom.h"
 #include "third_party/blink/public/mojom/page/draggable_region.mojom.h"
 #include "third_party/blink/public/mojom/widget/platform_widget.mojom-test-utils.h"
 
@@ -733,9 +737,70 @@ void CefBrowserContentsDelegate::DidStopLoading() {
   OnTitleChange(web_contents()->GetTitle());
 }
 
+blink::mojom::PageColorsPtr CefBrowserContentsDelegate::PageColorsFor(
+    const GURL& main_frame_url) {
+  auto c = client();
+  auto handler = c ? c->GetDisplayHandler() : nullptr;
+  if (!handler || browser_info_->IsClosing()) {
+    return nullptr;
+  }
+  auto colors = CefDictionaryValue::Create();
+  if (!handler->GetPageColors(browser(), main_frame_url.spec(), colors)) {
+    return nullptr;
+  }
+  auto result = blink::mojom::PageColors::New();
+  result->dark =
+      colors->GetType("dark") == VTYPE_BOOL && colors->GetBool("dark");
+  if (colors->GetType("accent") == VTYPE_INT) {
+    result->accent = static_cast<uint32_t>(colors->GetInt("accent")) & 0xFFFFFF;
+    const double strength = colors->GetDouble("strength");
+    const double rotation = colors->GetDouble("rotation");
+    result->strength =
+        std::isfinite(strength) ? std::clamp(strength, 0.0, 1.0) : 0;
+    result->complementary_rotation =
+        std::isfinite(rotation) ? std::clamp(rotation, -360.0, 360.0) : 0;
+  }
+  return result;
+}
+
+void CefBrowserContentsDelegate::UpdatePageColors() {
+  ++page_colors_generation_;
+  if (!web_contents()) {
+    return;
+  }
+  const auto colors = PageColorsFor(web_contents()->GetLastCommittedURL());
+  for (const auto& frame : browser_info_->GetAllFrames()) {
+    frame->SetPageColors(colors);
+  }
+}
+
+void CefBrowserContentsDelegate::ReadyToCommitNavigation(
+    content::NavigationHandle* navigation_handle) {
+  if (navigation_handle->IsSameDocument() ||
+      navigation_handle->IsPageActivation()) {
+    return;
+  }
+  content::RenderFrameHost* parent =
+      navigation_handle->GetParentFrameOrOuterDocument();
+  const GURL url = parent ? parent->GetOutermostMainFrame()->GetLastCommittedURL()
+                          : navigation_handle->GetURL();
+  committing_page_colors_[navigation_handle->GetNavigationId()] =
+      page_colors_generation_;
+  if (auto colors = PageColorsFor(url)) {
+    navigation_handle->SetPageColors(std::move(colors));
+  }
+}
+
 void CefBrowserContentsDelegate::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
   const net::Error error_code = navigation_handle->GetNetErrorCode();
+
+  // A page from the back/forward cache still has the colors it left with.
+  bool page_colors_changed = navigation_handle->IsPageActivation();
+  if (const auto committing = committing_page_colors_.extract(
+          navigation_handle->GetNavigationId())) {
+    page_colors_changed |= committing.mapped() != page_colors_generation_;
+  }
 
   // Skip calls where the navigation has not yet committed and there is no
   // error code. For example, when creating a browser without loading a URL.
@@ -776,6 +841,10 @@ void CefBrowserContentsDelegate::DidFinishNavigation(
   if (error_code == net::OK) {
     // The navigation has been committed and there is no error.
     DCHECK(navigation_handle->HasCommitted());
+
+    if (page_colors_changed) {
+      UpdatePageColors();
+    }
 
     // Don't call OnLoadStart for same page navigations (fragments,
     // history state).

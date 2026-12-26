@@ -6,6 +6,7 @@
 #define CEF_LIBCEF_BROWSER_BROWSER_CONTENTS_DELEGATE_H_
 #pragma once
 
+#include <map>
 #include <memory>
 
 #include "base/callback_list.h"
@@ -146,6 +147,8 @@ class CefBrowserContentsDelegate : public content::WebContentsDelegate,
   void PrimaryMainDocumentElementAvailable() override;
   void LoadProgressChanged(double progress) override;
   void DidStopLoading() override;
+  void ReadyToCommitNavigation(
+      content::NavigationHandle* navigation_handle) override;
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
   void DidFailLoad(content::RenderFrameHost* render_frame_host,
@@ -183,6 +186,9 @@ class CefBrowserContentsDelegate : public content::WebContentsDelegate,
   bool has_document() const { return has_document_; }
   bool is_fullscreen() const { return is_fullscreen_; }
   CefRefPtr<CefFrameHostImpl> focused_frame() const { return focused_frame_; }
+
+  // Sol: applies the client's current page colors to the committed documents.
+  void UpdatePageColors();
 
   // Helpers for executing client callbacks.
   // TODO(cef): Make this private if/when possible.
@@ -229,6 +235,13 @@ class CefBrowserContentsDelegate : public content::WebContentsDelegate,
   base::ScopedObservation<find_in_page::FindTabHelper,
                           find_in_page::FindResultObserver>
       find_observation_{this};
+
+  // Sol: the colors the client gives pages at |main_frame_url|, null for none.
+  blink::mojom::PageColorsPtr PageColorsFor(const GURL& main_frame_url);
+  // Counts UpdatePageColors() calls. A navigation that committed with an
+  // earlier answer asks again once it is finished.
+  uint64_t page_colors_generation_ = 0;
+  std::map<int64_t, uint64_t> committing_page_colors_;
 
   // Red: the page's Media Session, reported through
   // CefDisplayHandler::OnMediaSessionChanged.

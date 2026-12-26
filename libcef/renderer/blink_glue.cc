@@ -318,4 +318,18 @@ void StartNavigation(blink::WebLocalFrame* frame,
       .StartNavigation(frame_load_request, blink::WebFrameLoadType::kStandard);
 }
 
+void SetPageColors(blink::WebLocalFrame* frame,
+                   bool enabled,
+                   bool dark,
+                   uint32_t accent,
+                   double strength,
+                   double complementary_rotation) {
+  blink::Frame* core_frame = blink::WebFrame::ToCoreFrame(*frame);
+  blink::To<blink::LocalFrame>(core_frame)
+      ->SetPageColors(enabled ? blink::mojom::PageColors::New(
+                                    dark, accent, strength,
+                                    complementary_rotation)
+                              : nullptr);
+}
+
 }  // namespace blink_glue

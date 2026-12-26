@@ -344,6 +344,24 @@ void CefFrameHostImpl::NotifyMoveOrResizeStarted() {
                     }));
 }
 
+void CefFrameHostImpl::SetPageColors(
+    const blink::mojom::PageColorsPtr& colors) {
+  SendToRenderFrame(
+      __FUNCTION__,
+      base::BindOnce(
+          [](blink::mojom::PageColorsPtr colors,
+             const RenderFrameType& render_frame) {
+            if (colors) {
+              render_frame->SetPageColors(true, colors->dark, colors->accent,
+                                          colors->strength,
+                                          colors->complementary_rotation);
+            } else {
+              render_frame->SetPageColors(false, false, 0, 0, 0);
+            }
+          },
+          colors.Clone()));
+}
+
 void CefFrameHostImpl::LoadRequest(cef::mojom::RequestParamsPtr params) {
   if (!url_util::FixupGURL(params->url)) {
     return;

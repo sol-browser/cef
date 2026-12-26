@@ -19,6 +19,7 @@
 #include "content/public/browser/global_routing_id.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "third_party/blink/public/mojom/navigation/renderer_content_settings.mojom.h"
 #include "ui/base/page_transition_types.h"
 
 namespace content {
@@ -88,6 +89,9 @@ class CefFrameHostImpl : public CefFrame, public cef::mojom::BrowserFrame {
   // Notification that a move or resize of the renderer's containing window has
   // started. Used on Windows and Linux with Alloy style.
   void NotifyMoveOrResizeStarted();
+
+  // Sol: replaces the document's colors; null for none.
+  void SetPageColors(const blink::mojom::PageColorsPtr& colors);
 
   // Load the specified request.
   void LoadRequest(cef::mojom::RequestParamsPtr params);

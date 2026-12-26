@@ -285,6 +285,7 @@ class CefBrowserHostBase : public CefBrowserHost,
   bool MediaSessionSeekTo(double seconds) override;
   void SetAudioVolume(double volume) override;
   double GetAudioVolume() override;
+  void UpdatePageColors() override;
   CefRefPtr<CefBinaryValue> GetNavigationState() override;
   bool RestoreNavigationState(CefRefPtr<CefBinaryValue> state) override;
   void SetContentTransform(double scale,

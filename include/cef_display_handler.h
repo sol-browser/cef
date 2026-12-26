@@ -231,6 +231,25 @@ class CefDisplayHandler : public virtual CefBaseRefCounted {
   /*--cef(added=experimental)--*/
   virtual void OnMediaSessionChanged(CefRefPtr<CefBrowser> browser,
                                      CefRefPtr<CefDictionaryValue> info) {}
+
+  ///
+  /// Called on the UI thread when a new document is about to replace the
+  /// current one, in the main frame or in any frame inside it. |url| is the
+  /// address of the main frame (the new one when the main frame navigates).
+  /// Return true and fill |colors| to change how the document is painted:
+  /// "dark" (bool) forces a dark page, "accent" (int, 0xRRGGBB) with
+  /// "strength" (double, 0 to 1) tints text, backgrounds, borders and
+  /// gradients toward that color, and "rotation" (double, degrees) turns its
+  /// hue for light colors. Images and video are not tinted. The colors belong
+  /// to the new document: the current one keeps its own until it is replaced.
+  /// See also CefBrowserHost::UpdatePageColors.
+  ///
+  /*--cef(added=experimental)--*/
+  virtual bool GetPageColors(CefRefPtr<CefBrowser> browser,
+                             const CefString& url,
+                             CefRefPtr<CefDictionaryValue> colors) {
+    return false;
+  }
 #endif
 };
 

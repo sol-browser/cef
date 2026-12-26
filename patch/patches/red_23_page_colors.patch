@@ -1,0 +1,888 @@
+diff --git content/browser/renderer_host/navigation_request.cc content/browser/renderer_host/navigation_request.cc
+index e847bff27979bfac24ffab7fe726db389b6b485e..66fa828dc9806bc936882ba7db5ca22781ceb2a6 100644
+--- content/browser/renderer_host/navigation_request.cc
++++ content/browser/renderer_host/navigation_request.cc
+@@ -4313,7 +4313,14 @@ bool NavigationRequest::ExistingDocumentWasDiscarded() const {
+ 
+ void NavigationRequest::SetContentSettings(
+     blink::mojom::RendererContentSettingsPtr content_settings) {
++  // Sol: the page colors have their own setter; the order does not matter.
++  auto page_colors = std::move(commit_params_->content_settings->page_colors);
+   commit_params_->content_settings = std::move(content_settings);
++  commit_params_->content_settings->page_colors = std::move(page_colors);
++}
++
++void NavigationRequest::SetPageColors(blink::mojom::PageColorsPtr page_colors) {
++  commit_params_->content_settings->page_colors = std::move(page_colors);
+ }
+ 
+ blink::mojom::RendererContentSettingsPtr
+diff --git content/browser/renderer_host/navigation_request.h content/browser/renderer_host/navigation_request.h
+index 24514ae0df8d614e48e6bd4083e74235387f6acc..52bb041f8a5823ecddff3bb7cf5a4718f4b9118f 100644
+--- content/browser/renderer_host/navigation_request.h
++++ content/browser/renderer_host/navigation_request.h
+@@ -559,6 +559,7 @@ class CONTENT_EXPORT NavigationRequest
+       override;
+   void SetContentSettings(
+       blink::mojom::RendererContentSettingsPtr content_settings) override;
++  void SetPageColors(blink::mojom::PageColorsPtr page_colors) override;
+   blink::mojom::RendererContentSettingsPtr GetContentSettingsForTesting()
+       override;
+   BeforeUnloadExecutionMode GetBeforeUnloadExecutionMode() const override;
+diff --git content/public/browser/navigation_handle.cc content/public/browser/navigation_handle.cc
+index 94b551898cb82c9b3e38880ab5c07269ececd61f..d0f5ec85c131d2d6b72a64484d2bae7cf4d3d042 100644
+--- content/public/browser/navigation_handle.cc
++++ content/public/browser/navigation_handle.cc
+@@ -10,6 +10,7 @@
+ #include "content/browser/renderer_host/navigator.h"
+ #include "content/browser/web_contents/web_contents_impl.h"
+ #include "net/ssl/ssl_info.h"
++#include "third_party/blink/public/mojom/navigation/renderer_content_settings.mojom.h"
+ 
+ namespace content {
+ 
+@@ -20,4 +21,7 @@ WebContents* NavigationHandle::GetWebContents() {
+       NavigationRequest::From(this)->GetDelegate());
+ }
+ 
++void NavigationHandle::SetPageColors(blink::mojom::PageColorsPtr page_colors) {
++}
++
+ }  // namespace content
+diff --git content/public/browser/navigation_handle.h content/public/browser/navigation_handle.h
+index 237db1b12d9c9fdbaf6bb1da00157cd937fbd0c0..9b9c16ef9a8646edfbdbf0eaf6df328305c1a74a 100644
+--- content/public/browser/navigation_handle.h
++++ content/public/browser/navigation_handle.h
+@@ -922,6 +922,10 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
+   virtual void SetContentSettings(
+       blink::mojom::RendererContentSettingsPtr content_settings) = 0;
+ 
++  // Sol: colors for the document this navigation commits. Call from
++  // ReadyToCommitNavigation(). Independent of SetContentSettings().
++  virtual void SetPageColors(blink::mojom::PageColorsPtr page_colors);
++
+   // Makes a copy of the content settings.
+   virtual blink::mojom::RendererContentSettingsPtr
+   GetContentSettingsForTesting() = 0;
+diff --git third_party/blink/common/navigation/navigation_params.cc third_party/blink/common/navigation/navigation_params.cc
+index ee5525154194b9612542141408fe594fd8abd7b5..778b63484501e3b5f0ae14a9bc912ab504cb2e20 100644
+--- third_party/blink/common/navigation/navigation_params.cc
++++ third_party/blink/common/navigation/navigation_params.cc
+@@ -43,7 +43,8 @@ mojom::RendererContentSettingsPtr CreateDefaultRendererContentSettings() {
+   //   allow_image is not supported on Android), then these defaults are used.
+   return mojom::RendererContentSettings::New(
+       /*allow_script=*/true, /*allow_image=*/true, /*allow_popup=*/false,
+-      /*allow_mixed_content=*/false, /*allow_controlled_frame=*/false);
++      /*allow_mixed_content=*/false, /*allow_controlled_frame=*/false,
++      /*page_colors=*/nullptr);
+ }
+ 
+ }  // namespace blink
+diff --git third_party/blink/public/mojom/navigation/renderer_content_settings.mojom third_party/blink/public/mojom/navigation/renderer_content_settings.mojom
+index 5a40e83edd0360d7b5d53b6afb485885db299aee..5de3bbfd8769ac36b2b7d59140ba5aa5ec515177 100644
+--- third_party/blink/public/mojom/navigation/renderer_content_settings.mojom
++++ third_party/blink/public/mojom/navigation/renderer_content_settings.mojom
+@@ -4,6 +4,19 @@
+ 
+ module blink.mojom;
+ 
++// Sol: colors the embedder gives a page. They belong to the document they were
++// committed with, so the page before it keeps its own until it is replaced.
++struct PageColors {
++  // Force a dark page, as WebPreferences.force_dark_mode_enabled.
++  bool dark;
++  // Tint text, backgrounds, borders and gradients toward this 0xRRGGBB color.
++  // |strength| is 0 (no tint) to 1; light colors go toward |accent| with its
++  // hue turned by |complementary_rotation| degrees.
++  uint32 accent;
++  double strength;
++  double complementary_rotation;
++};
++
+ // Some content settings are enforced in the renderer. These settings are scoped
+ // to a single document. This mirrors the C++ type in content_settings.h.
+ struct RendererContentSettings {
+@@ -12,4 +25,5 @@ struct RendererContentSettings {
+   bool allow_popup;
+   bool allow_mixed_content;
+   bool allow_controlled_frame;
++  PageColors? page_colors;
+ };
+diff --git third_party/blink/renderer/core/css/resolver/style_resolver.cc third_party/blink/renderer/core/css/resolver/style_resolver.cc
+index c1d0c739861590793fcadf62dcab07fb94ea5c3c..b081c0b169cff2c1f7da6fa457a1860954afbd32 100644
+--- third_party/blink/renderer/core/css/resolver/style_resolver.cc
++++ third_party/blink/renderer/core/css/resolver/style_resolver.cc
+@@ -2657,6 +2657,7 @@ ComputedStyleBuilder StyleResolver::InitialStyleBuilderForElement() const {
+   builder.SetUsedColorScheme(engine.GetPageColorSchemes(),
+                              engine.GetPreferredColorScheme(),
+                              engine.GetForceDarkModeEnabled());
++  builder.SetPageTint(engine.HasPageTint());
+ 
+   FontDescription document_font_description = builder.GetFontDescription();
+   document_font_description.SetLocale(
+diff --git third_party/blink/renderer/core/css/style_engine.cc third_party/blink/renderer/core/css/style_engine.cc
+index 24c3564918d1574e4d32cf7fd478f267d199148e..be16c7e4007e8d6239fa44563d54b001172ca0a5 100644
+--- third_party/blink/renderer/core/css/style_engine.cc
++++ third_party/blink/renderer/core/css/style_engine.cc
+@@ -4660,6 +4660,14 @@ void StyleEngine::UpdateColorScheme() {
+   preferred_contrast_ = settings->GetPreferredContrast();
+   bool old_force_dark_mode_enabled = force_dark_mode_enabled_;
+   force_dark_mode_enabled_ = settings->GetForceDarkModeEnabled();
++  const bool old_page_tint = page_tint_;
++  const LocalFrame* page_colors_frame = GetDocument().GetFrame();
++  const mojom::PageColors* page_colors =
++      page_colors_frame ? page_colors_frame->GetPageColors() : nullptr;
++  page_tint_ = page_colors && page_colors->strength > 0;
++  if (page_colors && page_colors->dark) {
++    force_dark_mode_enabled_ = true;
++  }
+   bool media_feature_override_color_scheme = false;
+   bool media_feature_override_contrast = false;
+ 
+@@ -4709,12 +4717,14 @@ void StyleEngine::UpdateColorScheme() {
+     preferred_color_scheme_ = mojom::blink::PreferredColorScheme::kLight;
+     preferred_contrast_ = mojom::blink::PreferredContrast::kNoPreference;
+     force_dark_mode_enabled_ = false;
++    page_tint_ = false;
+   }
+ 
+   if (forced_colors_ != old_forced_colors ||
+       preferred_color_scheme_ != old_preferred_color_scheme ||
+       preferred_contrast_ != old_preferred_contrast ||
+-      force_dark_mode_enabled_ != old_force_dark_mode_enabled) {
++      force_dark_mode_enabled_ != old_force_dark_mode_enabled ||
++      page_tint_ != old_page_tint) {
+     PlatformColorsChanged();
+   }
+ 
+@@ -4756,6 +4766,15 @@ void StyleEngine::ColorSchemeChanged() {
+   UpdateColorScheme();
+ }
+ 
++void StyleEngine::PageColorsChanged() {
++  if (!GetDocument().IsActive()) {
++    return;
++  }
++  UpdateColorScheme();
++  // The tint can change without the flags above.
++  PlatformColorsChanged();
++}
++
+ void StyleEngine::SetPageColorSchemes(const CSSValue* color_scheme) {
+   if (!GetDocument().IsActive()) {
+     return;
+@@ -4825,8 +4844,13 @@ void StyleEngine::UpdateColorSchemeBackground(bool color_scheme_changed) {
+         root_color_scheme == mojom::blink::ColorScheme::kLight
+             ? Color::kWhite
+             : Color(0x12, 0x12, 0x12);
++    if (page_tint_) {
++      color_scheme_background_ =
++          view->PageTintedCanvas(color_scheme_background_);
++    }
+     if (GetDocument().IsInMainFrame()) {
+-      if (root_color_scheme == mojom::blink::ColorScheme::kDark) {
++      if (root_color_scheme == mojom::blink::ColorScheme::kDark ||
++          page_tint_) {
+         use_color_adjust_background =
+             LocalFrameView::UseColorAdjustBackground::kIfBaseNotTransparent;
+       }
+diff --git third_party/blink/renderer/core/css/style_engine.h third_party/blink/renderer/core/css/style_engine.h
+index c74438de8f6982c088b7994d19adf05cd4abad9c..5b77f94caf2e608c4b8fe9b1ccc0ffc37dcfa78a 100644
+--- third_party/blink/renderer/core/css/style_engine.h
++++ third_party/blink/renderer/core/css/style_engine.h
+@@ -826,6 +826,9 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
+     return preferred_contrast_;
+   }
+   bool GetForceDarkModeEnabled() const { return force_dark_mode_enabled_; }
++  // Sol: the document's colors are tinted (mojom::PageColors).
++  bool HasPageTint() const { return page_tint_; }
++  void PageColorsChanged();
+   ForcedColors GetForcedColors() const { return forced_colors_; }
+   void UpdateColorSchemeBackground(bool color_scheme_changed = false);
+   Color ForcedBackgroundColor() const { return forced_background_color_; }
+@@ -1288,6 +1291,7 @@ class CORE_EXPORT StyleEngine final : public GarbageCollected<StyleEngine>,
+   Color forced_background_color_;
+ 
+   bool force_dark_mode_enabled_{false};
++  bool page_tint_{false};
+ 
+   friend class NodeTest;
+   friend class StyleCascadeTest;
+diff --git third_party/blink/renderer/core/exported/web_page_popup_impl.cc third_party/blink/renderer/core/exported/web_page_popup_impl.cc
+index 56812f0f507e01dc06f1aa72a8894b229cab0690..912d32d545208c5e0f01b09482ad695167a9f096 100644
+--- third_party/blink/renderer/core/exported/web_page_popup_impl.cc
++++ third_party/blink/renderer/core/exported/web_page_popup_impl.cc
+@@ -143,8 +143,13 @@ Page* CreatePage(ChromeClient& chrome_client, WebViewImpl& opener_web_view) {
+       main_settings.GetPrimaryPointerType());
+   page->GetSettings().SetPreferredColorScheme(
+       main_settings.GetPreferredColorScheme());
++  const auto* opener_frame = DynamicTo<LocalFrame>(
++      opener_web_view.GetPage()->GetFocusController().FocusedOrMainFrame());
++  const mojom::PageColors* page_colors =
++      opener_frame ? opener_frame->GetPageColors() : nullptr;
+   page->GetSettings().SetForceDarkModeEnabled(
+-      main_settings.GetForceDarkModeEnabled());
++      main_settings.GetForceDarkModeEnabled() ||
++      (page_colors && page_colors->dark));
+   page->GetSettings().SetInForcedColors(main_settings.GetInForcedColors());
+ 
+   const MediaFeatureOverrides* media_feature_overrides =
+diff --git third_party/blink/renderer/core/frame/local_frame.cc third_party/blink/renderer/core/frame/local_frame.cc
+index 4238b369e26cbcd9284fc8f9a24efdfd9e87bf74..5fa1ab0d31ba6ec21b5da3c1a49536adf58ab783 100644
+--- third_party/blink/renderer/core/frame/local_frame.cc
++++ third_party/blink/renderer/core/frame/local_frame.cc
+@@ -2483,6 +2483,34 @@ const mojom::RendererContentSettingsPtr& LocalFrame::GetContentSettings()
+   return Loader().GetDocumentLoader()->GetContentSettings();
+ }
+ 
++const mojom::PageColors* LocalFrame::GetPageColors() const {
++  for (const LocalFrame* frame = this; frame;
++       frame = DynamicTo<LocalFrame>(frame->Tree().Parent())) {
++    DocumentLoader* loader = frame->Loader().GetDocumentLoader();
++    if (loader && loader->GetContentSettings() &&
++        loader->GetContentSettings()->page_colors) {
++      return loader->GetContentSettings()->page_colors.get();
++    }
++  }
++  return nullptr;
++}
++
++void LocalFrame::SetPageColors(mojom::PageColorsPtr page_colors) {
++  DocumentLoader* loader = Loader().GetDocumentLoader();
++  if (!loader || !loader->GetContentSettings()) {
++    return;
++  }
++  loader->SetPageColors(std::move(page_colors));
++  // Same-process children without colors of their own follow this frame.
++  for (Frame* frame = this; frame; frame = frame->Tree().TraverseNext(this)) {
++    if (auto* local_frame = DynamicTo<LocalFrame>(frame)) {
++      if (Document* document = local_frame->GetDocument()) {
++        document->GetStyleEngine().PageColorsChanged();
++      }
++    }
++  }
++}
++
+ WebAutofillClient* LocalFrame::GetAutofillClient() {
+   WebLocalFrameImpl* web_frame = WebLocalFrameImpl::FromFrame(this);
+   if (!web_frame) {
+diff --git third_party/blink/renderer/core/frame/local_frame.h third_party/blink/renderer/core/frame/local_frame.h
+index 821ff705546594a943e5aa986b9b42d3b0aa8d43..2438437ce376572e865f4bb3e49a754baf70feaf 100644
+--- third_party/blink/renderer/core/frame/local_frame.h
++++ third_party/blink/renderer/core/frame/local_frame.h
+@@ -547,6 +547,11 @@ class CORE_EXPORT LocalFrame final
+   WebContentSettingsClient* GetContentSettingsClient();
+   const mojom::RendererContentSettingsPtr& GetContentSettings() const;
+ 
++  // Sol: the colors the embedder gave this frame's document, else those of the
++  // nearest local ancestor (an initial empty document has none of its own).
++  const mojom::PageColors* GetPageColors() const;
++  void SetPageColors(mojom::PageColorsPtr page_colors);
++
+   WebAutofillClient* GetAutofillClient();
+ 
+   PluginData* GetPluginData() const;
+diff --git third_party/blink/renderer/core/frame/local_frame_view.cc third_party/blink/renderer/core/frame/local_frame_view.cc
+index 4d03ad222372cea602c2742614f20519e547f805..2924d14862df5b963fc661a0ed1070919daf2c64 100644
+--- third_party/blink/renderer/core/frame/local_frame_view.cc
++++ third_party/blink/renderer/core/frame/local_frame_view.cc
+@@ -2314,7 +2314,8 @@ Color LocalFrameView::DocumentBackgroundColor() {
+ 
+   Color doc_bg =
+       background_source->ResolveColor(GetCSSPropertyBackgroundColor());
+-  if (background_source->Style().ColorSchemeForced()) {
++  if (background_source->Style().ColorSchemeForced() ||
++      background_source->Style().PageTint()) {
+     // TODO(https://crbug.com/1351544): The DarkModeFilter operate on SkColor4f,
+     // and DocumentBackgroundColor should return an SkColor4f.
+     doc_bg = Color::FromSkColor4f(EnsureDarkModeFilter().InvertColorIfNeeded(
+@@ -3550,6 +3551,8 @@ void LocalFrameView::PaintTree(
+     paint_controller.emplace(PaintDebugInfoEnabled(),
+                              paint_controller_persistent_data_.Get(),
+                              benchmark_mode);
++    // Also without page colors: an SVG image paints inside its page's scope.
++    ScopedPageDarkModeSettings page_dark_mode(PageDarkModeSettings());
+     GraphicsContext graphics_context(*paint_controller);
+ 
+     // Draw the WebXR DOM overlay if present.
+@@ -5973,10 +5976,48 @@ void LocalFrameView::RunPaintBenchmark(int repeat_count,
+   }
+ }
+ 
++DarkModeSettings LocalFrameView::PageDarkModeSettings() const {
++  DarkModeSettings settings = GetDefaultDarkModeSettings();
++  const Document* document = frame_->GetDocument();
++  if (!document || !document->GetStyleEngine().HasPageTint()) {
++    return settings;
++  }
++  if (const mojom::PageColors* colors = frame_->GetPageColors()) {
++    settings.tint_accent = colors->accent;
++    settings.tint_strength = static_cast<float>(colors->strength);
++    settings.tint_rotation = static_cast<float>(colors->complementary_rotation);
++  }
++  // Forced dark mode leaves a page with a dark color scheme of its own alone;
++  // the tint still applies there.
++  const Element* root = document->documentElement();
++  const ComputedStyle* style = root ? root->GetComputedStyle() : nullptr;
++  settings.invert = style ? style->DarkColorScheme() && style->ColorSchemeForced()
++                          : document->GetStyleEngine().GetForceDarkModeEnabled();
++  return settings;
++}
++
++Color LocalFrameView::PageTintedCanvas(const Color& canvas) const {
++  // Called while the new document is still being created, so this takes the
++  // colors from the frame only. |canvas| already has the lightness of the
++  // page's color scheme.
++  const mojom::PageColors* colors = frame_->GetPageColors();
++  if (!colors) {
++    return canvas;
++  }
++  DarkModeSettings settings;
++  settings.invert = false;
++  settings.tint_accent = colors->accent;
++  settings.tint_strength = static_cast<float>(colors->strength);
++  settings.tint_rotation = static_cast<float>(colors->complementary_rotation);
++  return Color::FromSkColor4f(DarkModeFilter(settings).InvertColorIfNeeded(
++      canvas.toSkColor4f(), DarkModeFilter::ElementRole::kBackground));
++}
++
+ DarkModeFilter& LocalFrameView::EnsureDarkModeFilter() {
+-  if (!dark_mode_filter_) {
+-    dark_mode_filter_ =
+-        std::make_unique<DarkModeFilter>(GetCurrentDarkModeSettings());
++  const DarkModeSettings settings = PageDarkModeSettings();
++  if (!dark_mode_filter_ || dark_mode_settings_ != settings) {
++    dark_mode_settings_ = settings;
++    dark_mode_filter_ = std::make_unique<DarkModeFilter>(settings);
+   }
+   return *dark_mode_filter_;
+ }
+diff --git third_party/blink/renderer/core/frame/local_frame_view.h third_party/blink/renderer/core/frame/local_frame_view.h
+index 65ecc58fe9344aa380384589cd5cc31c8a2c37e2..b580ac0c2b2a0e31618b3d3bd88e3d0c2babac19 100644
+--- third_party/blink/renderer/core/frame/local_frame_view.h
++++ third_party/blink/renderer/core/frame/local_frame_view.h
+@@ -55,6 +55,7 @@
+ #include "third_party/blink/renderer/platform/geometry/physical_offset.h"
+ #include "third_party/blink/renderer/platform/graphics/color.h"
+ #include "third_party/blink/renderer/platform/graphics/compositor_element_id.h"
++#include "third_party/blink/renderer/platform/graphics/dark_mode_settings.h"
+ #include "third_party/blink/renderer/platform/graphics/paint/cull_rect.h"
+ #include "third_party/blink/renderer/platform/graphics/paint_invalidation_reason.h"
+ #include "third_party/blink/renderer/platform/graphics/subtree_paint_property_update_reason.h"
+@@ -379,6 +380,8 @@ class CORE_EXPORT LocalFrameView final
+   void AddPartToUpdate(LayoutEmbeddedContent&);
+ 
+   Color DocumentBackgroundColor();
++  // Sol: the canvas color under the page with its tint (mojom::PageColors).
++  Color PageTintedCanvas(const Color& canvas) const;
+ 
+   // Called when this view is going to be removed from its owning
+   // LocalFrame.
+@@ -1224,6 +1227,8 @@ class CORE_EXPORT LocalFrameView final
+   bool AnyFrameIsPrintingOrPaintingPreview();
+ 
+   DarkModeFilter& EnsureDarkModeFilter();
++  // Sol: dark mode settings with this document's colors (mojom::PageColors).
++  DarkModeSettings PageDarkModeSettings() const;
+ 
+   void UpdateCanCompositeBackgroundAttachmentFixed();
+ 
+@@ -1435,6 +1440,7 @@ class CORE_EXPORT LocalFrameView final
+ 
+   // Filter used for inverting the document background for forced darkening.
+   std::unique_ptr<DarkModeFilter> dark_mode_filter_;
++  DarkModeSettings dark_mode_settings_;
+ 
+   // A set of objects needing a transform property tree update. These updates
+   // are deferred until the end prepaint and updating them directly, if
+diff --git third_party/blink/renderer/core/loader/document_loader.cc third_party/blink/renderer/core/loader/document_loader.cc
+index 706cd17bbed2a76a39664af88c42d29d087c5a40..71a99aeacf18ecdab9c06dcfad44a11f0c429ac2 100644
+--- third_party/blink/renderer/core/loader/document_loader.cc
++++ third_party/blink/renderer/core/loader/document_loader.cc
+@@ -4264,6 +4264,10 @@ const mojom::RendererContentSettingsPtr& DocumentLoader::GetContentSettings() {
+   return content_settings_;
+ }
+ 
++void DocumentLoader::SetPageColors(mojom::PageColorsPtr page_colors) {
++  content_settings_->page_colors = std::move(page_colors);
++}
++
+ void DocumentLoader::ReportTotalTakenTimeToUpdateSubresourceLoadMetrics() {
+   if (Url().ProtocolIsInHttpFamily() && frame_->IsOutermostMainFrame() &&
+       ShouldEmitNewNavigationHistogram(navigation_type_)) {
+diff --git third_party/blink/renderer/core/loader/document_loader.h third_party/blink/renderer/core/loader/document_loader.h
+index 181f90370d2d44f46423eb07a7cb7c01342b06d6..8f66358f00fd17ab54dad79688d8655f6b33df55 100644
+--- third_party/blink/renderer/core/loader/document_loader.h
++++ third_party/blink/renderer/core/loader/document_loader.h
+@@ -524,6 +524,7 @@ class CORE_EXPORT DocumentLoader : public GarbageCollected<DocumentLoader>,
+ 
+   // Gets the content settings for the current {frame, navigation commit} tuple.
+   const mojom::RendererContentSettingsPtr& GetContentSettings();
++  void SetPageColors(mojom::PageColorsPtr page_colors);
+ 
+   void ReportTotalTakenTimeToUpdateSubresourceLoadMetrics();
+ 
+diff --git third_party/blink/renderer/core/style/computed_style.h third_party/blink/renderer/core/style/computed_style.h
+index 2d99590ac2a4fcdc5e781dcb96c868fccfd32c76..19cefed6b871c931bb6a4fe0f51b1b72db5c5983 100644
+--- third_party/blink/renderer/core/style/computed_style.h
++++ third_party/blink/renderer/core/style/computed_style.h
+@@ -2662,7 +2662,11 @@ class ComputedStyle final : public ComputedStyleBase {
+     return EBoxSizing::kContentBox;
+   }
+ 
+-  bool ForceDark() const { return DarkColorScheme() && ColorSchemeForced(); }
++  // Sol: also true for a tint; the filter then decides what to invert
++  // (DarkModeSettings::invert).
++  bool ForceDark() const {
++    return (DarkColorScheme() && ColorSchemeForced()) || PageTint();
++  }
+ 
+   bool HasStaticViewportUnits() const {
+     return ViewportUnitFlags() &
+diff --git third_party/blink/renderer/core/style/computed_style_extra_fields.json5 third_party/blink/renderer/core/style/computed_style_extra_fields.json5
+index 4284ac154a67a2cfd3a89bf8735e2a047367361e..2db3931961027b8655b4c0f08e2b11bd626da38f 100644
+--- third_party/blink/renderer/core/style/computed_style_extra_fields.json5
++++ third_party/blink/renderer/core/style/computed_style_extra_fields.json5
+@@ -1090,6 +1090,15 @@
+       inherited: true,
+       invalidate: ["paint"],
+     },
++    {
++      // Sol: the document's colors are tinted when painted (mojom::PageColors).
++      name: "PageTint",
++      field_template: "primitive",
++      type_name: "bool",
++      default_value: "false",
++      inherited: true,
++      invalidate: ["paint"],
++    },
+     {
+       name: "IsInBlockifyingDisplay",
+       field_template: "monotonic_flag",
+diff --git third_party/blink/renderer/platform/BUILD.gn third_party/blink/renderer/platform/BUILD.gn
+index f8bd1d8d562de359a7d13a1edb705e155613cd07..f852f698c8a0563b83465ee7bad63368da328cd9 100644
+--- third_party/blink/renderer/platform/BUILD.gn
++++ third_party/blink/renderer/platform/BUILD.gn
+@@ -1043,6 +1043,7 @@ component("platform") {
+     "graphics/dark_mode_settings.h",
+     "graphics/dark_mode_settings_builder.cc",
+     "graphics/dark_mode_settings_builder.h",
++    "graphics/dark_mode_tint_filter.cc",
+     "graphics/dark_mode_types.h",
+     "graphics/darkmode/darkmode_classifier.cc",
+     "graphics/darkmode/darkmode_classifier.h",
+diff --git third_party/blink/renderer/platform/graphics/dark_mode_color_filter.h third_party/blink/renderer/platform/graphics/dark_mode_color_filter.h
+index 193d43304b9820b10ee0a20ac958e0218f6a2570..0f91735dff42063af464af19b398201aff3ce4b8 100644
+--- third_party/blink/renderer/platform/graphics/dark_mode_color_filter.h
++++ third_party/blink/renderer/platform/graphics/dark_mode_color_filter.h
+@@ -17,10 +17,15 @@ class ColorFilter;
+ 
+ namespace blink {
+ 
++struct DarkModeSettings;
++
+ // Contains logic specific to modifying colors drawn when dark mode is active.
+ class PLATFORM_EXPORT DarkModeColorFilter {
+  public:
+   static std::unique_ptr<DarkModeColorFilter> Create();
++  // Sol: the tint of |settings|, null without one (dark_mode_tint_filter.cc).
++  static std::unique_ptr<DarkModeColorFilter> CreateTint(
++      const DarkModeSettings& settings);
+ 
+   virtual ~DarkModeColorFilter();
+   virtual SkColor4f InvertColor(const SkColor4f& color) const = 0;
+diff --git third_party/blink/renderer/platform/graphics/dark_mode_filter.cc third_party/blink/renderer/platform/graphics/dark_mode_filter.cc
+index 8a219011dc791c3deb8182c92a49e692183e44d1..6a0e2e7fa7d50611d57190a1b311907b016cfc0a 100644
+--- third_party/blink/renderer/platform/graphics/dark_mode_filter.cc
++++ third_party/blink/renderer/platform/graphics/dark_mode_filter.cc
+@@ -114,7 +114,8 @@ class DarkModeInvertedColorCache {
+ 
+ DarkModeFilter::DarkModeFilter(const DarkModeSettings& settings)
+     : immutable_(settings),
+-      inverted_color_cache_(new DarkModeInvertedColorCache()) {}
++      inverted_color_cache_(new DarkModeInvertedColorCache()),
++      tinted_color_cache_(new DarkModeInvertedColorCache()) {}
+ 
+ DarkModeFilter::~DarkModeFilter() {}
+ 
+@@ -123,6 +124,8 @@ DarkModeFilter::ImmutableData::ImmutableData(const DarkModeSettings& settings)
+       background_classifier(nullptr),
+       image_classifier(nullptr),
+       color_filter(nullptr),
++      tint_filter(DarkModeColorFilter::CreateTint(settings)),
++      invert(settings.invert),
+       image_filter(nullptr) {
+   color_filter = DarkModeColorFilter::Create();
+   CHECK(color_filter);
+@@ -141,6 +144,9 @@ SkColor4f DarkModeFilter::AdjustDarkenColor(
+     const SkColor4f& color,
+     DarkModeFilter::ElementRole role,
+     const SkColor4f& contrast_background) {
++  if (!immutable_.invert) {
++    return color;
++  }
+   const SkColor4f& background = [&contrast_background]() {
+     if (contrast_background == SkColors::kTransparent)
+       return SkColor4f::FromColor(SK_ColorDark);
+@@ -186,12 +192,22 @@ SkColor4f DarkModeFilter::InvertColorIfNeeded(const SkColor4f& color,
+   if (!immutable_.color_filter)
+     return color;
+ 
++  // Whether to invert is decided by the page's own color, before the tint.
++  const SkColor4f tinted = TintColor(color);
+   if (ShouldApplyToColor(color, role)) {
+     return inverted_color_cache_->GetInvertedColor(
+-        immutable_.color_filter.get(), color);
++        immutable_.color_filter.get(), tinted);
+   }
+ 
+-  return color;
++  return tinted;
++}
++
++SkColor4f DarkModeFilter::TintColor(const SkColor4f& color) {
++  if (!immutable_.tint_filter || color.fA == 0) {
++    return color;
++  }
++  return tinted_color_cache_->GetInvertedColor(immutable_.tint_filter.get(),
++                                               color);
+ }
+ 
+ void DarkModeFilter::ApplyFilterToImage(Image* image,
+@@ -230,7 +246,8 @@ bool DarkModeFilter::ShouldApplyFilterToImage(ImageType type) const {
+   // the dimensions is very small, can be used for the border around the content
+   // or showing separator. Consider these images irrespective of size of the
+   // rect being drawn to. Classifying them will not be too costly.
+-  return type == ImageType::kIcon || type == ImageType::kSeparator;
++  return immutable_.invert &&
++         (type == ImageType::kIcon || type == ImageType::kSeparator);
+ }
+ 
+ sk_sp<cc::ColorFilter> DarkModeFilter::GenerateImageFilter(
+@@ -257,11 +274,7 @@ std::optional<cc::PaintFlags> DarkModeFilter::ApplyToFlagsIfNeeded(
+     return std::nullopt;
+ 
+   cc::PaintFlags dark_mode_flags = flags;
+-  SkColor4f flags_color = flags.getColor4f();
+-  if (ShouldApplyToColor(flags_color, role)) {
+-    flags_color = inverted_color_cache_->GetInvertedColor(
+-        immutable_.color_filter.get(), flags_color);
+-  }
++  const SkColor4f flags_color = InvertColorIfNeeded(flags.getColor4f(), role);
+   dark_mode_flags.setColor(AdjustDarkenColor(
+       flags_color, role,
+       InvertColorIfNeeded(contrast_background, ElementRole::kBackground)));
+@@ -271,6 +284,9 @@ std::optional<cc::PaintFlags> DarkModeFilter::ApplyToFlagsIfNeeded(
+ 
+ bool DarkModeFilter::ShouldApplyToColor(const SkColor4f& color,
+                                         ElementRole role) {
++  if (!immutable_.invert) {
++    return false;
++  }
+   switch (role) {
+     case ElementRole::kBorder:
+     case ElementRole::kSVG:
+diff --git third_party/blink/renderer/platform/graphics/dark_mode_filter.h third_party/blink/renderer/platform/graphics/dark_mode_filter.h
+index 2fe651d2f6d0c1c6c99578dfe143d3b27f46e497..479236e94f55dcf78c132bbc2db77f815183f27c 100644
+--- third_party/blink/renderer/platform/graphics/dark_mode_filter.h
++++ third_party/blink/renderer/platform/graphics/dark_mode_filter.h
+@@ -80,9 +80,14 @@ class PLATFORM_EXPORT DarkModeFilter {
+     std::unique_ptr<DarkModeColorClassifier> background_classifier;
+     std::unique_ptr<DarkModeImageClassifier> image_classifier;
+     std::unique_ptr<DarkModeColorFilter> color_filter;
++    std::unique_ptr<DarkModeColorFilter> tint_filter;
++    bool invert;
+     sk_sp<cc::ColorFilter> image_filter;
+   };
+ 
++  // Sol: |color| with the page's tint; unchanged without one.
++  SkColor4f TintColor(const SkColor4f& color);
++
+   SkColor4f AdjustDarkenColor(const SkColor4f& color,
+                               DarkModeFilter::ElementRole role,
+                               const SkColor4f& contrast_background);
+@@ -100,6 +105,7 @@ class PLATFORM_EXPORT DarkModeFilter {
+   // Following member is used for color classifications and is not thread-safe.
+   // TODO(prashant.n): Move cache out of dark mode filter.
+   std::unique_ptr<DarkModeInvertedColorCache> inverted_color_cache_;
++  std::unique_ptr<DarkModeInvertedColorCache> tinted_color_cache_;
+ };
+ 
+ }  // namespace blink
+diff --git third_party/blink/renderer/platform/graphics/dark_mode_settings.h third_party/blink/renderer/platform/graphics/dark_mode_settings.h
+index 433b7c00c5f196792c04d484d73735a863b7bb3f..82571691d5cbe4c100e821fe782b81109148a905 100644
+--- third_party/blink/renderer/platform/graphics/dark_mode_settings.h
++++ third_party/blink/renderer/platform/graphics/dark_mode_settings.h
+@@ -5,6 +5,8 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_DARK_MODE_SETTINGS_H_
+ #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_DARK_MODE_SETTINGS_H_
+ 
++#include <stdint.h>
++
+ namespace blink {
+ 
+ // New variables added to this struct should be considered in
+@@ -21,6 +23,15 @@ struct DarkModeSettings {
+   //
+   // Warning: This behavior is the opposite of foreground_brightness_threshold!
+   int background_brightness_threshold = 0;
++
++  // Sol: false when only the tint below applies, not dark mode.
++  bool invert = true;
++  // Sol: tint toward |tint_accent| (0xRRGGBB), see mojom::PageColors.
++  uint32_t tint_accent = 0;
++  float tint_strength = 0;
++  float tint_rotation = 0;
++
++  bool operator==(const DarkModeSettings&) const = default;
+ };
+ 
+ }  // namespace blink
+diff --git third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.cc third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.cc
+index c634ccc8a275357cdded642880de09cfcfc90276..da04bc2de68b19a3d1c2eb166a6bac06be01f9f7 100644
+--- third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.cc
++++ third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.cc
+@@ -27,6 +27,9 @@ T Clamp(T value, T min_value, T max_value) {
+   return std::max(min_value, std::min(value, max_value));
+ }
+ 
++// Set by ScopedPageDarkModeSettings while a page paints, on its thread only.
++constinit thread_local const DarkModeSettings* g_page_settings = nullptr;
++
+ DarkModeSettings BuildDarkModeSettings() {
+   DarkModeSettings settings;
+   settings.foreground_brightness_threshold =
+@@ -40,8 +43,25 @@ DarkModeSettings BuildDarkModeSettings() {
+ 
+ // Always get the dark mode settings using this function.
+ const DarkModeSettings& GetCurrentDarkModeSettings() {
+-  static DarkModeSettings settings = BuildDarkModeSettings();
++  if (g_page_settings) {
++    return *g_page_settings;
++  }
++  return GetDefaultDarkModeSettings();
++}
++
++const DarkModeSettings& GetDefaultDarkModeSettings() {
++  static const DarkModeSettings settings = BuildDarkModeSettings();
+   return settings;
+ }
+ 
++ScopedPageDarkModeSettings::ScopedPageDarkModeSettings(
++    const DarkModeSettings& settings)
++    : settings_(settings), previous_(g_page_settings) {
++  g_page_settings = &settings_;
++}
++
++ScopedPageDarkModeSettings::~ScopedPageDarkModeSettings() {
++  g_page_settings = previous_;
++}
++
+ }  // namespace blink
+diff --git third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.h third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.h
+index 90e8aff878ed41e81093ad286f58f6547183636e..b5d0a9f3a2567d29321ca8f4206892fe362499fa 100644
+--- third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.h
++++ third_party/blink/renderer/platform/graphics/dark_mode_settings_builder.h
+@@ -7,11 +7,32 @@
+ 
+ #include "third_party/blink/renderer/platform/graphics/dark_mode_settings.h"
+ #include "third_party/blink/renderer/platform/platform_export.h"
++#include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
+ 
+ namespace blink {
+ 
+ PLATFORM_EXPORT const DarkModeSettings& GetCurrentDarkModeSettings();
+ 
++// Sol: the settings of a page without colors of its own.
++PLATFORM_EXPORT const DarkModeSettings& GetDefaultDarkModeSettings();
++
++// Sol: the settings of the page being painted. Everything painted inside the
++// scope (nested graphics contexts, gradients) sees them as the current ones.
++class PLATFORM_EXPORT ScopedPageDarkModeSettings {
++  STACK_ALLOCATED();
++
++ public:
++  explicit ScopedPageDarkModeSettings(const DarkModeSettings& settings);
++  ScopedPageDarkModeSettings(const ScopedPageDarkModeSettings&) = delete;
++  ScopedPageDarkModeSettings& operator=(const ScopedPageDarkModeSettings&) =
++      delete;
++  ~ScopedPageDarkModeSettings();
++
++ private:
++  const DarkModeSettings settings_;
++  const DarkModeSettings* const previous_;
++};
++
+ }  // namespace blink
+ 
+ #endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_DARK_MODE_SETTINGS_BUILDER_H_
+diff --git third_party/blink/renderer/platform/graphics/dark_mode_tint_filter.cc third_party/blink/renderer/platform/graphics/dark_mode_tint_filter.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9bbfdd86a1aca686bc1ee87fe4ea79b116a4607
+--- /dev/null
++++ third_party/blink/renderer/platform/graphics/dark_mode_tint_filter.cc
+@@ -0,0 +1,125 @@
++// This Source Code Form is subject to the terms of the Mozilla Public License,
++// v. 2.0. If a copy of the MPL was not distributed with this file, You can
++// obtain one at https://mozilla.org/MPL/2.0/.
++//
++// Sol: the duotone tint of Zen Browser's Boosts (nsZenBoostsColorFilter.cpp),
++// for colors Blink paints. The color conversion is Bjorn Ottosson's Oklab.
++
++#include <algorithm>
++#include <cmath>
++#include <numbers>
++
++#include "cc/paint/color_filter.h"
++#include "third_party/blink/renderer/platform/graphics/dark_mode_color_filter.h"
++#include "third_party/blink/renderer/platform/graphics/dark_mode_settings.h"
++
++namespace blink {
++namespace {
++
++struct Oklab {
++  float l;
++  float a;
++  float b;
++};
++
++float ToLinear(float c) {
++  c = std::clamp(c, 0.0f, 1.0f);
++  return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
++}
++
++float FromLinear(float c) {
++  c = std::clamp(c, 0.0f, 1.0f);
++  return c <= 0.0031308f ? c * 12.92f
++                         : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
++}
++
++Oklab ToOklab(const SkColor4f& color) {
++  const float r = ToLinear(color.fR);
++  const float g = ToLinear(color.fG);
++  const float b = ToLinear(color.fB);
++  const float l =
++      std::cbrt(0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b);
++  const float m =
++      std::cbrt(0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b);
++  const float s =
++      std::cbrt(0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b);
++  return {0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
++          1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
++          0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s};
++}
++
++SkColor4f FromOklab(const Oklab& lab, float alpha) {
++  const float l = lab.l + 0.3963377774f * lab.a + 0.2158037573f * lab.b;
++  const float m = lab.l - 0.1055613458f * lab.a - 0.0638541728f * lab.b;
++  const float s = lab.l - 0.0894841775f * lab.a - 1.2914855480f * lab.b;
++  const float l3 = l * l * l;
++  const float m3 = m * m * m;
++  const float s3 = s * s * s;
++  return {FromLinear(4.0767416621f * l3 - 3.3077115913f * m3 +
++                     0.2309699292f * s3),
++          FromLinear(-1.2684380046f * l3 + 2.6097574011f * m3 -
++                     0.3413193965f * s3),
++          FromLinear(-0.0041960863f * l3 - 0.7034186147f * m3 +
++                     1.7076147010f * s3),
++          alpha};
++}
++
++Oklab Turn(const Oklab& lab, float radians) {
++  const float c = std::cos(radians);
++  const float s = std::sin(radians);
++  return {lab.l, lab.a * c - lab.b * s, lab.a * s + lab.b * c};
++}
++
++float Mix(float from, float to, float t) {
++  return from + (to - from) * t;
++}
++
++// Dark colors go toward the accent, light ones toward the accent with its hue
++// turned. Chroma follows by the strength, lightness only partly, so text stays
++// readable on its background.
++class TintColorFilter : public DarkModeColorFilter {
++ public:
++  explicit TintColorFilter(const DarkModeSettings& settings)
++      : strength_(std::clamp(settings.tint_strength, 0.0f, 1.0f)),
++        accent_(ToOklab(SkColor4f::FromColor(settings.tint_accent |
++                                             0xFF000000u))),
++        complementary_(Turn(
++            accent_,
++            settings.tint_rotation * std::numbers::pi_v<float> / 180.0f)) {}
++
++  SkColor4f InvertColor(const SkColor4f& color) const override {
++    const Oklab source = ToOklab(color);
++    // The stronger the tint, the harder the split around middle lightness.
++    const float half = std::clamp(0.5f - strength_ * 0.45f, 0.05f, 0.5f);
++    float t = std::clamp((source.l - 0.5f + half) / (2.0f * half), 0.0f, 1.0f);
++    t = t * t * (3.0f - 2.0f * t);
++    const float shift = accent_.l - source.l;
++    const float weight = strength_ * strength_;
++    const Oklab tinted = {
++        source.l + shift * weight * 0.5f,
++        Mix(source.a, Mix(accent_.a, complementary_.a, t), strength_),
++        Mix(source.b, Mix(accent_.b, complementary_.b, t), strength_)};
++    return FromOklab(Turn(tinted, (shift > 0 ? -0.25f : 0.25f) * weight),
++                     color.fA);
++  }
++
++  sk_sp<cc::ColorFilter> ToColorFilter() const override { return nullptr; }
++
++ private:
++  const float strength_;
++  const Oklab accent_;
++  const Oklab complementary_;
++};
++
++}  // namespace
++
++// static
++std::unique_ptr<DarkModeColorFilter> DarkModeColorFilter::CreateTint(
++    const DarkModeSettings& settings) {
++  if (!(settings.tint_strength > 0)) {
++    return nullptr;
++  }
++  return std::make_unique<TintColorFilter>(settings);
++}
++
++}  // namespace blink
+diff --git third_party/blink/renderer/platform/graphics/gradient.cc third_party/blink/renderer/platform/graphics/gradient.cc
+index f6b47eae99b438acee3e7f8ccbf85ab0bd565fe5..7e97439cf8acf98aa8e8a7f5e7c643f5f3c06ffb 100644
+--- third_party/blink/renderer/platform/graphics/gradient.cc
++++ third_party/blink/renderer/platform/graphics/gradient.cc
+@@ -349,6 +349,13 @@ void Gradient::ApplyToFlags(cc::PaintFlags& flags,
+     is_dark_mode_enabled_ = draw_options.apply_dark_mode;
+     cached_shader_.reset();
+   }
++  // Sol: a gradient outlives a change of the page's colors.
++  if (is_dark_mode_enabled_ &&
++      dark_mode_settings_ != GetCurrentDarkModeSettings()) {
++    dark_mode_settings_ = GetCurrentDarkModeSettings();
++    dark_mode_filter_.reset();
++    cached_shader_.reset();
++  }
+   if (!cached_shader_ || local_matrix != cached_shader_->GetLocalMatrix() ||
+       flags.getColorFilter().get() != color_filter_.get()) {
+     color_filter_ = flags.getColorFilter();
+diff --git third_party/blink/renderer/platform/graphics/gradient.h third_party/blink/renderer/platform/graphics/gradient.h
+index 9d872b0e6fed8ffbd71636ae5823f23fb793160b..c86c9c4c7f12425bd903144d45c9accaf72b862d 100644
+--- third_party/blink/renderer/platform/graphics/gradient.h
++++ third_party/blink/renderer/platform/graphics/gradient.h
+@@ -33,6 +33,7 @@
+ 
+ #include "cc/paint/paint_flags.h"
+ #include "third_party/blink/renderer/platform/graphics/color.h"
++#include "third_party/blink/renderer/platform/graphics/dark_mode_settings.h"
+ #include "third_party/blink/renderer/platform/graphics/paint/paint_shader.h"
+ #include "third_party/blink/renderer/platform/platform_export.h"
+ #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
+@@ -167,6 +168,8 @@ class PLATFORM_EXPORT Gradient {
+   mutable sk_sp<PaintShader> cached_shader_;
+   mutable sk_sp<cc::ColorFilter> color_filter_;
+   std::unique_ptr<DarkModeFilter> dark_mode_filter_;
++  // Sol: what |dark_mode_filter_| and |cached_shader_| were made with.
++  DarkModeSettings dark_mode_settings_;
+   mutable Vector<ColorStop, 2> stops_;
+ 
+   const Type type_;

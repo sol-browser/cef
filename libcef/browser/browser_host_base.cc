@@ -1840,6 +1840,15 @@ bool CefBrowserHostBase::MediaSessionAction(const CefString& action) {
   return false;
 }
 
+void CefBrowserHostBase::UpdatePageColors() {
+  if (!CEF_CURRENTLY_ON_UIT()) {
+    CEF_POST_TASK(CEF_UIT,
+                  base::BindOnce(&CefBrowserHostBase::UpdatePageColors, this));
+    return;
+  }
+  contents_delegate_.UpdatePageColors();
+}
+
 bool CefBrowserHostBase::MediaSessionSeekTo(double seconds) {
   if (!std::isfinite(seconds) || seconds < 0) {
     return false;

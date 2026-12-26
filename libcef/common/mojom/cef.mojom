@@ -82,6 +82,11 @@ interface RenderFrame {
   // Move or resize of the renderer's containing window has started. Used on
   // Windows and Linux with the Alloy runtime.
   MoveOrResizeStarted();
+
+  // Sol: replace the document's blink.mojom.PageColors. |enabled| is false for
+  // a page without colors of its own.
+  SetPageColors(bool enabled, bool dark, uint32 accent, double strength,
+                double complementary_rotation);
 };
 
 // Interface for communicating with a frame in the browser process.

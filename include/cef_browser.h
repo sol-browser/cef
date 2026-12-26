@@ -1118,6 +1118,13 @@ class CefBrowserHost : public virtual CefBaseRefCounted {
   virtual double GetAudioVolume() = 0;
 
   ///
+  /// Asks CefDisplayHandler::GetPageColors again for the documents already on
+  /// the page and applies the answer without a reload.
+  ///
+  /*--cef(added=experimental)--*/
+  virtual void UpdatePageColors() = 0;
+
+  ///
   /// Scales the page's content about its center (|scale| 0.5 to 1) and dims
   /// it with a black veil (|dim| 0 to 1, the veil's opacity) inside the
   /// browser's own window, animated by the compositor over |duration_ms| (0

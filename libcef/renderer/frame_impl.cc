@@ -922,6 +922,17 @@ void CefFrameImpl::MoveOrResizeStarted() {
   }
 }
 
+void CefFrameImpl::SetPageColors(bool enabled,
+                                 bool dark,
+                                 uint32_t accent,
+                                 double strength,
+                                 double complementary_rotation) {
+  if (frame_) {
+    blink_glue::SetPageColors(frame_, enabled, dark, accent, strength,
+                              complementary_rotation);
+  }
+}
+
 void CefFrameImpl::ContextLifecycleStateChanged(
     blink::mojom::blink::FrameLifecycleState state) {
   if (state == blink::mojom::FrameLifecycleState::kFrozen && IsMain() &&
